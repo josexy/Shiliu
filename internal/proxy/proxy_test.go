@@ -2,18 +2,24 @@ package proxy
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"encoding/binary"
+	"encoding/json"
+	"fmt"
+	"go-downloader/internal/appinfo"
+	"go-downloader/internal/diagnostics"
+	"go-downloader/internal/download"
 	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
-
-	"go-downloader/internal/appinfo"
+	"time"
 )
 
 func TestParseEndpoint(t *testing.T) {
@@ -469,4 +475,241 @@ func TestDetectLive(t *testing.T) {
 		t.Fatal("Detect returned no system")
 	}
 	t.Logf("source=%q summary=%q note=%q err=%v", sys.Source, sys.Describe(), sys.Note, err)
+}
+
+func TestSOCKS5Bypass(t *testing.T) {
+	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		io.WriteString(w, "direct")
+	}))
+	defer target.Close()
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+	var connections atomic.Int32
+	go func() {
+		for {
+			conn, err := listener.Accept()
+			if err != nil {
+				return
+			}
+			connections.Add(1)
+			conn.Close()
+		}
+	}()
+	host, port := splitHostPort(t, "http://"+listener.Addr().String())
+	for _, mode := range []Mode{ModeManual, ModeSystem} {
+		t.Run(string(mode), func(t *testing.T) {
+			cfg := Config{Mode: mode, Kind: KindSOCKS5, Host: host, Port: port, Bypass: "127.0.0.1"}
+			sys := &System{SOCKS: &Endpoint{Kind: KindSOCKS5, Host: host, Port: port}, Bypass: cfg.Bypass}
+			client, err := NewClient(cfg, sys)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer client.CloseIdleConnections()
+			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+			defer cancel()
+			req, _ := http.NewRequestWithContext(ctx, http.MethodGet, target.URL, nil)
+			resp, err := client.Do(req)
+			if err != nil {
+				t.Fatalf("bypassed target did not connect directly: %v", err)
+			}
+			defer resp.Body.Close()
+			body, err := io.ReadAll(resp.Body)
+			if err != nil || string(body) != "direct" || connections.Load() != 0 {
+				t.Fatalf("body=%q err=%v proxy connections=%d", body, err, connections.Load())
+			}
+		})
+	}
+}
+
+func TestHTTPBypassPorts(t *testing.T) {
+	for _, tc := range []struct {
+		url, bypass string
+		wantDirect  bool
+	}{
+		{"https://example.com/file", "example.com:8443", false},
+		{"https://example.com/file", "example.com:443", true},
+		{"http://example.com/file", "example.com:80", true},
+		{"http://example.com/file", "example.com:443", false},
+		{"https://example.com:8443/file", "example.com:8443", true},
+		{"https://example.com:8443/file", "example.com", true},
+		{"http://[::1]:8080/file", "[::1]:8080", true},
+		{"http://[::1]:8080/file", "[::1]:8081", false},
+	} {
+		t.Run(tc.url+"/"+tc.bypass, func(t *testing.T) {
+			client, err := NewClient(Config{Mode: ModeManual, Kind: KindHTTP, Host: "proxy.invalid", Port: 8080, Bypass: tc.bypass}, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			req, _ := http.NewRequest(http.MethodGet, tc.url, nil)
+			ep, err := client.Transport.(*http.Transport).Proxy(req)
+			if err != nil || (ep == nil) != tc.wantDirect {
+				t.Fatalf("proxy=%v err=%v, want direct=%v", ep, err, tc.wantDirect)
+			}
+		})
+	}
+}
+
+func TestProxyFailureDiagnosticsDoNotIncludeCredentials(t *testing.T) {
+	for _, kind := range []Kind{KindHTTP, KindSOCKS5} {
+		listener, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		host, portText, _ := net.SplitHostPort(listener.Addr().String())
+		port, _ := strconv.Atoi(portText)
+		listener.Close()
+		log := &diagnostics.Buffer{}
+		client, err := NewClientWithDiagnostics(Config{Mode: ModeManual, Kind: kind, Host: host, Port: port, Username: "proxy-user-secret", Password: "proxy-pass-secret"}, nil, log)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req, _ := http.NewRequestWithContext(diagnostics.WithTask(context.Background(), "proxy-job"), "GET", "http://example.invalid/file?token=query-secret", nil)
+		if _, err := client.Do(req); err == nil {
+			t.Fatal("closed local proxy succeeded")
+		}
+		client.CloseIdleConnections()
+		s := log.Snapshot()
+		if len(s.Events) != 1 || s.Events[0].TaskID != "proxy-job" || s.Events[0].Kind != diagnostics.ProxyFailure {
+			t.Fatal(s)
+		}
+		data, _ := json.Marshal(s)
+		if strings.Contains(string(data), "secret") {
+			t.Fatal("proxy credentials leaked")
+		}
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(407)
+		fmt.Fprint(w, "echo proxy-pass-secret cHJveHktcGFzcy1zZWNyZXQ=")
+	}))
+	defer srv.Close()
+	host, port := splitHostPort(t, srv.URL)
+	log := &diagnostics.Buffer{}
+	client, err := NewClientWithDiagnostics(Config{Mode: ModeManual, Kind: KindHTTP, Host: host, Port: port, Password: "proxy-pass-secret"}, nil, log)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer client.CloseIdleConnections()
+	resp, err := client.Get("http://example.invalid/file")
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if s := log.Snapshot(); len(s.Events) != 1 || s.Events[0].ErrorCode != "proxy_auth" || s.Events[0].HTTPStatus != 407 {
+		t.Fatal(s)
+	}
+}
+
+func TestSegmentedDownloadsThroughProxiesAndCombinedLimits(t *testing.T) {
+	data := bytes.Repeat([]byte("bounded-data"), 700000) // > 8 MiB
+	for _, kind := range []Kind{KindHTTP, KindSOCKS5} {
+		t.Run(string(kind), func(t *testing.T) {
+			var destinationCalls, originCalls, proxyCalls atomic.Int32
+			dest := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				destinationCalls.Add(1)
+				for _, key := range []string{"Authorization", "Cookie", "Referer", "X-Secret"} {
+					if r.Header.Get(key) != "" {
+						t.Errorf("cross-source leaked %s", key)
+					}
+				}
+				if r.Header.Get("Accept-Encoding") != "identity" {
+					t.Error("encoding protection missing")
+				}
+				w.Header().Set("ETag", `"proxy-data"`)
+				http.ServeContent(w, r, "file.bin", time.Unix(1700000000, 0), bytes.NewReader(data))
+			}))
+			defer dest.Close()
+			origin := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				originCalls.Add(1)
+				if r.Header.Get("Authorization") != "Bearer secret" {
+					t.Error("explicit source authentication missing")
+				}
+				http.Redirect(w, r, dest.URL+"/file", 302)
+			}))
+			defer origin.Close()
+			var address string
+			if kind == KindHTTP {
+				transport := &http.Transport{}
+				defer transport.CloseIdleConnections()
+				p := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					proxyCalls.Add(1)
+					request := r.Clone(r.Context())
+					request.RequestURI = ""
+					request.Header.Del("Proxy-Authorization")
+					resp, err := transport.RoundTrip(request)
+					if err != nil {
+						http.Error(w, "proxy", 502)
+						return
+					}
+					defer resp.Body.Close()
+					for k, values := range resp.Header {
+						for _, v := range values {
+							w.Header().Add(k, v)
+						}
+					}
+					w.WriteHeader(resp.StatusCode)
+					io.Copy(w, resp.Body)
+				}))
+				defer p.Close()
+				address = p.URL
+			} else {
+				addr, stop := startSOCKS5(t, "user", "pass")
+				defer stop()
+				address = "http://" + addr
+			}
+			host, port := splitHostPort(t, address)
+			client, err := NewClient(Config{Mode: ModeManual, Kind: kind, Host: host, Port: port, Username: "user", Password: "pass"}, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer client.CloseIdleConnections()
+			m := download.New(download.Options{Dir: t.TempDir(), AutoStart: true, MaxConcurrent: 2, MaxConnections: 3, RateLimit: 6 * 1024 * 1024, ClientFactory: func() (*http.Client, error) { return client, nil }})
+			defer m.Shutdown()
+			start := time.Now()
+			for i := range 2 {
+				_, err = m.AddTask(download.AddOptions{URL: fmt.Sprintf("%s/start/%d", origin.URL, i), ConnectionLimit: 4, TaskRateLimit: 4 * 1024 * 1024, Headers: http.Header{"Authorization": {"Bearer secret"}, "Cookie": {"private=secret"}, "Referer": {"https://private.invalid/"}, "X-Secret": {"secret"}}})
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+			for {
+				items, summary := m.Snapshot()
+				active := 0
+				for _, it := range items {
+					active += it.ActiveConnections
+					if it.ActiveConnections > 4 {
+						t.Fatal("per-task connections exceeded")
+					}
+					if it.State == download.StateFailed {
+						t.Fatal(it.Error)
+					}
+				}
+				if active > 3 {
+					t.Fatal("global connections exceeded")
+				}
+				if summary.Completed == 2 {
+					for _, it := range items {
+						got, _ := os.ReadFile(it.Path)
+						if !bytes.Equal(got, data) || it.TransferMode != "segments" {
+							t.Fatal("proxy transfer corrupted data")
+						}
+					}
+					break
+				}
+				if time.Since(start) > 15*time.Second {
+					t.Fatal("proxy transfer timed out")
+				}
+				time.Sleep(5 * time.Millisecond)
+			}
+			minimum := time.Duration(float64(len(data)*2) / float64(6*1024*1024) * float64(time.Second))
+			if time.Since(start) < minimum*9/10 {
+				t.Fatal("combined bandwidth ceiling bypassed")
+			}
+			if originCalls.Load() != 8 || destinationCalls.Load() != 8 || (kind == KindHTTP && proxyCalls.Load() != 16) {
+				t.Fatalf("requests origin=%d destination=%d proxy=%d", originCalls.Load(), destinationCalls.Load(), proxyCalls.Load())
+			}
+		})
+	}
 }
