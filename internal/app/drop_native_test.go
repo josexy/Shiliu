@@ -24,7 +24,7 @@ func TestMain(_ *testing.M) {
 		panic(err)
 	}
 	dir := filepath.Join(filepath.Dir(exe), "drop-native-data")
-	mygo.App.SetName("Downloader Drag Drop Check")
+	mygo.App.SetName("拾流拖放验收")
 	mygo.App.SetPath(mygo.PathUserData, dir)
 	mygo.App.SetPath(mygo.PathLogs, filepath.Join(dir, "logs"))
 	mygo.App.SetLanguages("zh-Hans", "en")

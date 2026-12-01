@@ -28,7 +28,7 @@ func TestMain(_ *testing.M) {
 		panic(err)
 	}
 	dir := filepath.Join(filepath.Dir(exe), "tray-native-data")
-	mygo.App.SetName("Downloader Native Check")
+	mygo.App.SetName("拾流托盘验收")
 	mygo.App.SetPath(mygo.PathUserData, dir)
 	mygo.App.SetPath(mygo.PathLogs, filepath.Join(dir, "logs"))
 	var server *httptest.Server
