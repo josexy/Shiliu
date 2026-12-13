@@ -92,7 +92,10 @@ type app struct {
 	palette palette
 	dark    bool
 
-	// UI values bound to widgets persist here, out of the build pass.
+	// View-scoped bindings follow edits separately from download snapshots.
+	edits     *ui.Signal[uint64]
+	transfers *ui.Signal[uint64]
+
 	themeIdx           int
 	viewIdx            int
 	sortLabel          string
@@ -113,9 +116,7 @@ type app struct {
 	input                 string
 	clipboard             clipboardState
 	addBusy               bool
-	dropSeen              bool
 	dropBatchID           uint64
-	quickInput            ui.Handle
 	restoreQuickInput     bool
 	focusQuickInput       bool
 	ruleEditor            ruleEditorState
@@ -123,22 +124,18 @@ type app struct {
 	query                 string
 	filter                string
 	visible               []download.Item
+	byID                  map[string]*download.Item
 	summary               download.Summary
 	railOn                bool
 	railValue             float64
-	selection             ui.Selection[string]
-	list                  ui.ListState
-	grid                  ui.GridState
-	focusSearch           bool
+	selection             *ui.Set[string]
 	settingsOpen          bool
-	settingsWasOpen       bool
 	proxyTest             proxyTest
 	system                *proxy.System
 	systemErr             string
 	systemRefreshing      bool
 	confirm               confirmState
 	advanced              advancedState
-	advancedWasOpen       bool
 	taskList              taskListState
 	source                sourceState
 	taskListJobs          sync.WaitGroup
@@ -194,6 +191,9 @@ func newApp(d deps) *app {
 	lifetime, cancel := context.WithCancel(context.Background())
 	a := &app{
 		diagnostics: &diagnostics.Buffer{},
+		selection:   ui.NewSet[string](),
+		edits:       ui.NewSignal(uint64(0)),
+		transfers:   ui.NewSignal(uint64(0)),
 		lifetime:    lifetime, cancelLifetime: cancel,
 		deps:      d,
 		filter:    filterAll,
@@ -251,7 +251,7 @@ func (a *app) load() {
 		AutoStart:     a.s.AutoStart,
 		RateLimit:     a.s.RateLimit,
 		ClientFactory: a.clientSnapshot,
-		OnChange:      a.onEngineChange,
+		OnChange:      func() { a.dirty.Store(true) },
 		OnComplete:    a.onEngineComplete,
 		StallTimeout:  90 * time.Second,
 	})
@@ -293,7 +293,7 @@ func (a *app) start() {
 		a.bindBackgroundWindow(a.win)
 	}
 	a.initTray()
-	a.engine.SetOnChange(a.onEngineChange)
+	a.engine.SetOnChange(a.engineChanged(a.win.Update))
 	a.engine.SetOnComplete(a.onEngineComplete)
 	a.startSaver()
 	a.engine.StartScheduling()
@@ -355,7 +355,7 @@ func (a *app) startSaver() {
 				return
 			case <-ticker.C:
 				if refreshTray {
-					a.dispatch(a.refreshTray)
+					a.win.Update(a.refreshTray)
 				}
 				a.engine.RefreshFiles()
 				if a.dirty.Swap(false) {
@@ -383,17 +383,26 @@ func (a *app) persistTasks() error {
 // dispatch runs fn where the view reads its state.
 func (a *app) dispatch(fn func()) {
 	if a.win != nil {
-		a.win.Update(fn)
+		a.win.Update(a.action(fn))
 		return
 	}
-	fn()
+	a.action(fn)()
 }
 
-// onEngineChange is called from worker goroutines; it only asks for a frame.
-func (a *app) onEngineChange() {
-	a.dirty.Store(true)
-	if a.win != nil {
-		a.win.Invalidate()
+// engineChanged coalesces worker notifications until the UI thread takes
+// its next snapshot. Reset before the read so a concurrent update isn't lost.
+func (a *app) engineChanged(post func(func())) func() {
+	var pending atomic.Bool
+	return func() {
+		a.dirty.Store(true)
+		if pending.CompareAndSwap(false, true) {
+			post(func() {
+				pending.Store(false)
+				if !a.stopping {
+					a.refreshDownloads()
+				}
+			})
+		}
 	}
 }
 
@@ -608,13 +617,13 @@ func (a *app) pruneSelection() {
 		visible[it.ID] = true
 	}
 	var stale []string
-	for id := range a.selection.All() {
+	for _, id := range a.selection.Keys() {
 		if !visible[id] {
 			stale = append(stale, id)
 		}
 	}
 	for _, id := range stale {
-		a.selection.Remove(id)
+		a.selection.Delete(id)
 	}
 }
 

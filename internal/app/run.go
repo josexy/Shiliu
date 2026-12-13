@@ -5,7 +5,7 @@ import (
 	"github.com/egoist/mygo"
 	// MyGo's own controls, menus and dialogs in Simplified Chinese.
 	_ "github.com/egoist/mygo/locales/zh-Hans"
-	updaterNative "github.com/egoist/mygo/plugins/updater/native"
+	"github.com/egoist/mygo/plugins/updater"
 
 	"go-downloader/internal/appinfo"
 )
@@ -30,7 +30,7 @@ func run(makeDeps func() deps) error {
 	mygo.App.SetLanguages("zh-Hans", "en")
 	mygo.App.SetLocale("zh-Hans")
 	// The native updater keeps updates independent of a webview runtime.
-	mygo.Use(updaterNative.Plugin)
+	mygo.Use(updater.Plugin)
 	a := newApp(makeDeps())
 	a.load()
 	defer a.shutdown()

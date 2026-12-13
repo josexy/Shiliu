@@ -42,6 +42,12 @@ func TestSnapshots(t *testing.T) {
 		}
 	}
 
+	// Snapshot fixtures mutate fields directly. Publish both the model and
+	// the fake engine before capturing a frame, just as UI actions do.
+	render := func(model *app, tester *ui.Tester) {
+		model.publish()
+		tester.Frame()
+	}
 	engine := &fakeEngine{}
 	engine.items = sampleItems()
 	a := newTestApp(t, engine)
@@ -54,29 +60,29 @@ func TestSnapshots(t *testing.T) {
 		HTTPS:  &proxy.Endpoint{Kind: proxy.KindHTTP, Host: "127.0.0.1", Port: 7890},
 	}
 	a.rebuildClient()
-	tt := testerFor(a)
-	tt.Frame()
+	tt := testerFor(t, a)
+	render(a, tt)
 	save("light-list.png", tt)
 
 	// The enabled primary action and a chosen row, for reviewing the accent.
 	a.input = "https://example.com/file.zip"
 	a.selection.Add("d1")
-	tt.Frame()
+	render(a, tt)
 	save("light-list-actions.png", tt)
 	a.input = ""
 	a.selection.Clear()
-	tt.Frame()
+	render(a, tt)
 
 	tt.SetDark(true)
-	tt.Frame()
+	render(a, tt)
 	save("dark-list.png", tt)
 
 	// Review compact caption controls at rest and under the pointer in both
 	// themes, including their actual size at 125% display scaling.
-	caption := ui.NewTester(func(c *ui.Context) {
-		a.palette = paletteFor(c.Theme().Dark)
-		c.SetTheme(a.palette.theme())
-		a.header(c, a.summary)
+	caption := ui.NewTester(func() {
+		c := ui.Current()
+		c.SetThemes(paletteFor(false).theme(), paletteFor(true).theme())
+		ui.DynamicOn(func() bool { return c.Theme().Dark }, func(dark bool) { a.palette = paletteFor(dark); a.header() })
 	}, 1240, titleBarHeight)
 	caption.SetLocale("zh-Hans")
 	caption.SetScale(1.25)
@@ -93,38 +99,38 @@ func TestSnapshots(t *testing.T) {
 			if !ok {
 				t.Fatalf("missing caption control %s", button.label)
 			}
-			caption.Move(r.X+r.W/2, r.Y+r.H/2)
+			caption.MoveTo(ui.Point{X: r.X + r.W/2, Y: r.Y + r.H/2})
 			save(name+"-titlebar-"+button.name+"-hover.png", caption)
 		}
 	}
 
 	a.input = "https://example.com/file.zip"
 	a.selection.Add("d1")
-	tt.Frame()
+	render(a, tt)
 	save("dark-list-actions.png", tt)
 	a.input = ""
 	a.selection.Clear()
-	tt.Frame()
+	render(a, tt)
 
 	tt.SetDark(false)
 	a.setView(settings.ViewCards)
-	tt.Frame()
+	render(a, tt)
 	save("light-cards.png", tt)
 
 	tt.SetDark(true)
-	tt.Frame()
+	render(a, tt)
 	save("dark-cards.png", tt)
 
 	tt.SetDark(false)
 	a.setView(settings.ViewList)
 	a.settingsTab = 0
 	a.settingsOpen = true
-	tt.Frame()
+	render(a, tt)
 	save("light-settings-general.png", tt)
 
 	a.settingsTab = 1
 	a.proxyTest = proxyTest{ok: true, result: "连接成功 · 32 ms"}
-	tt.Frame()
+	render(a, tt)
 	save("light-settings-proxy.png", tt)
 
 	// A custom proxy, as the manual form lays it out.
@@ -134,20 +140,20 @@ func TestSnapshots(t *testing.T) {
 	a.proxyPort = 1080
 	a.proxyKindLabel = proxyKindLabel(proxy.KindSOCKS5)
 	a.proxyModeIdx = 2
-	tt.Frame()
+	render(a, tt)
 	save("light-settings-proxy-manual.png", tt)
 
 	a.settingsTab = 2
-	tt.Frame()
+	render(a, tt)
 	save("light-settings-appearance.png", tt)
 
 	a.settingsTab = 3
-	tt.Frame()
+	render(a, tt)
 	save("light-settings-about.png", tt)
 
 	a.settingsTab = 1
 	tt.SetDark(true)
-	tt.Frame()
+	render(a, tt)
 	save("dark-settings-proxy.png", tt)
 	for _, tab := range []struct {
 		index int
@@ -156,14 +162,14 @@ func TestSnapshots(t *testing.T) {
 		{0, "general"}, {2, "appearance"}, {3, "about"},
 	} {
 		a.settingsTab = tab.index
-		tt.Frame()
+		render(a, tt)
 		save("dark-settings-"+tab.name+".png", tt)
 	}
 
 	tt.SetDark(false)
 	empty := newTestApp(t, &fakeEngine{})
 	empty.s.DownloadDir = a.s.DownloadDir
-	tts := testerFor(empty)
+	tts := testerFor(t, empty)
 	tts.Frame()
 	save("light-empty.png", tts)
 
@@ -174,7 +180,7 @@ func TestSnapshots(t *testing.T) {
 	// Selection must remain readable after the sidebar takes keyboard focus.
 	focused := newTestApp(t, &fakeEngine{items: sampleItems()})
 	focused.s.DownloadDir = a.s.DownloadDir
-	ft := testerFor(focused)
+	ft := testerFor(t, focused)
 	if err := ft.Click("下载完成"); err != nil {
 		t.Fatal(err)
 	}
@@ -188,7 +194,7 @@ func TestSnapshots(t *testing.T) {
 	// make long settings pages scroll rather than overflow the dialog.
 	a.settingsOpen = false
 	a.selection.Clear()
-	tt.SetSize(960, 640)
+	tt.Resize(960, 640)
 	for _, dark := range []bool{false, true} {
 		name := "light"
 		if dark {
@@ -197,16 +203,16 @@ func TestSnapshots(t *testing.T) {
 		tt.SetDark(dark)
 		for _, view := range viewValues {
 			a.setView(view)
-			tt.Frame()
+			render(a, tt)
 			save(name+"-compact-"+string(view)+".png", tt)
 		}
 		a.settingsOpen = true
 		a.settingsTab = 1
-		tt.Frame()
+		render(a, tt)
 		save(name+"-compact-settings.png", tt)
 		a.settingsOpen = false
 		a.requestRemove([]string{"d1", "d3"})
-		tt.Frame()
+		render(a, tt)
 		save(name+"-confirm.png", tt)
 		a.confirm.open = false
 	}
@@ -221,11 +227,11 @@ func TestSnapshots(t *testing.T) {
 			name = "dark"
 		}
 		tt.SetDark(dark)
-		tt.Frame()
+		render(a, tt)
 		save(name+"-compact-125-list.png", tt)
 		a.settingsOpen = true
 		a.settingsTab = 3
-		tt.Frame()
+		render(a, tt)
 		save(name+"-compact-125-about.png", tt)
 		a.settingsOpen = false
 	}
@@ -234,8 +240,8 @@ func TestSnapshots(t *testing.T) {
 	features := newTestApp(t, &fakeEngine{items: sampleItems()})
 	features.s.DownloadDir = a.s.DownloadDir
 	features.deps.dataDir = a.deps.dataDir
-	featureTester := testerFor(features)
-	featureTester.SetSize(960, 640)
+	featureTester := testerFor(t, features)
+	featureTester.Resize(960, 640)
 	featureTester.SetScale(1.25)
 	for _, dark := range []bool{false, true} {
 		name := "light"
@@ -259,10 +265,10 @@ func TestSnapshots(t *testing.T) {
 			}
 			f.histories = map[string][]download.SpeedSample{original.ID: historyFixture(state)}
 			features.openDetails(original.ID)
-			featureTester.Frame()
-			featureTester.Wheel(600, 370, 0, -5000)
+			render(features, featureTester)
+			featureTester.Wheel(ui.Point{X: 600, Y: 370}, 0, -5000, true, 0)
 			featureTester.Advance(500 * time.Millisecond)
-			featureTester.Wheel(600, 370, 0, 350)
+			featureTester.Wheel(ui.Point{X: 600, Y: 370}, 0, 350, true, 0)
 			featureTester.Advance(500 * time.Millisecond)
 			save(name+"-compact-125-history-"+state+".png", featureTester)
 			features.detailsOpen = false
@@ -270,37 +276,37 @@ func TestSnapshots(t *testing.T) {
 			f.histories = nil
 		}
 		features.openSettings(3)
-		featureTester.Frame()
+		render(features, featureTester)
 		save(name+"-compact-125-diagnostics.png", featureTester)
 		features.diagnosticExport.busy = true
 		features.diagnosticExport.message = "正在导出…"
-		featureTester.Frame()
+		render(features, featureTester)
 		save(name+"-compact-125-diagnostics-busy.png", featureTester)
 		features.diagnosticExport = diagnosticExportState{}
 		features.settingsOpen = false
 		features.s.ClipboardPrompts = true
 		features.clipboard.pending = []string{"https://user:secret@example.com/releases/archive.zip?token=private"}
-		featureTester.Frame()
+		render(features, featureTester)
 		save(name+"-compact-125-clipboard-prompt.png", featureTester)
 		features.clipboard.pending = nil
 		features.openSettings(0)
-		featureTester.Frame()
-		featureTester.Wheel(600, 400, 0, 1200)
+		render(features, featureTester)
+		featureTester.Wheel(ui.Point{X: 600, Y: 400}, 0, 1200, true, 0)
 		featureTester.Advance(500 * time.Millisecond)
 		save(name+"-compact-125-clipboard-settings.png", featureTester)
 		features.settingsOpen = false
 		features.s.ClipboardPrompts = false
-		hoverTester := ui.NewTester(func(c *ui.Context) {
-			features.palette = paletteFor(c.Theme().Dark)
-			c.SetTheme(features.palette.theme())
-			features.drawAddCard(c, func(ui.Element) bool { return true })
+		hoverTester := ui.NewTester(func() {
+			c := ui.Current()
+			c.SetThemes(paletteFor(false).theme(), paletteFor(true).theme())
+			ui.DynamicOn(func() bool { return c.Theme().Dark }, func(dark bool) { features.palette = paletteFor(dark); features.drawAddCard(true) })
 		}, 960, 240)
 		hoverTester.SetScale(1.25)
 		hoverTester.SetDark(dark)
 		hoverTester.Frame()
 		save(name+"-compact-125-drop-hover.png", hoverTester)
 		features.beginDrop(testURIData("https://example.com/a.zip\nhttps://example.com/b.zip"))
-		featureTester.Frame()
+		render(features, featureTester)
 		save(name+"-compact-125-drop-preview.png", featureTester)
 		features.closeTaskList()
 		features.s.DirectoryRules = []settings.DirectoryRule{
@@ -309,44 +315,45 @@ func TestSnapshots(t *testing.T) {
 		}
 		features.openRules()
 		features.ruleEditor.previewURL = "https://files.example.com/archive.zip"
-		featureTester.Frame()
+		render(features, featureTester)
 		save(name+"-compact-125-rules.png", featureTester)
 		features.ruleEditor.open = false
 		queueItem := &features.engine.(*fakeEngine).items[1]
 		queueItem.State = download.StateQueued
 		queueItem.QueuePosition, queueItem.QueueLength = 2, 3
 		features.openDetails(queueItem.ID)
-		featureTester.Frame()
+		render(features, featureTester)
 		save(name+"-compact-125-queue.png", featureTester)
 		features.detailsOpen = false
 		features.openSchedule(download.Item{ID: "planned", Schedule: download.Schedule{Enabled: true, StartAt: time.Date(2027, 1, 2, 22, 0, 0, 0, time.Local), DailyEnabled: true, DailyStartMinute: 1320, DailyEndMinute: 360}})
-		featureTester.Frame()
+		render(features, featureTester)
 		save(name+"-compact-125-schedule.png", featureTester)
 		features.scheduleEditor.open = false
 		features.openAdvanced()
 		features.advanced.url = "https://example.com/download/archive.zip"
 		features.advanced.fileName = "项目资料.zip"
 		features.advanced.rateKiB = "128"
-		featureTester.Frame()
+		render(features, featureTester)
 		save(name+"-compact-125-advanced.png", featureTester)
-		featureTester.Wheel(600, 370, 0, 420)
+		featureTester.Wheel(ui.Point{X: 600, Y: 370}, 0, 420, true, 0)
 		featureTester.Advance(500 * time.Millisecond)
 		save(name+"-compact-125-advanced-headers.png", featureTester)
 		features.advanced.schedule = newScheduleDraft(download.Schedule{Enabled: true, DailyEnabled: true, DailyStartMinute: 1320, DailyEndMinute: 360})
-		featureTester.Wheel(600, 370, 0, 1000)
+		render(features, featureTester)
+		featureTester.Wheel(ui.Point{X: 600, Y: 370}, 0, 1000, true, 0)
 		featureTester.Advance(500 * time.Millisecond)
 		save(name+"-compact-125-advanced-schedule.png", featureTester)
 		features.clearAdvanced()
 		features.openDetails("d1")
-		featureTester.Frame()
+		render(features, featureTester)
 		save(name+"-compact-125-details.png", featureTester)
 		features.detailsRate = "-1"
 		features.applyTaskRateLimit()
-		featureTester.Frame()
+		render(features, featureTester)
 		save(name+"-compact-125-details-rate-error.png", featureTester)
 		features.openDetails("d3")
-		featureTester.Frame()
-		featureTester.Wheel(600, 370, 0, 1800)
+		render(features, featureTester)
+		featureTester.Wheel(ui.Point{X: 600, Y: 370}, 0, 1800, true, 0)
 		featureTester.Advance(500 * time.Millisecond)
 		save(name+"-compact-125-details-error.png", featureTester)
 		features.detailsOpen = false
@@ -367,22 +374,22 @@ func TestSnapshots(t *testing.T) {
 				}
 			}
 			features.openDetails("d4")
-			featureTester.Frame()
+			render(features, featureTester)
 			save(name+"-compact-125-verification-"+string(state)+".png", featureTester)
 		}
 		features.detailsOpen = false
 		features.openSettings(0)
-		featureTester.Frame()
+		render(features, featureTester)
 		save(name+"-compact-125-rate-limit.png", featureTester)
-		featureTester.Wheel(600, 400, 0, 600)
+		featureTester.Wheel(ui.Point{X: 600, Y: 400}, 0, 600, true, 0)
 		featureTester.Advance(500 * time.Millisecond)
 		features.tray.reason = trayHostUnavailable
-		featureTester.Frame()
+		render(features, featureTester)
 		save(name+"-compact-125-tray-unavailable.png", featureTester)
 		features.tray.reason = ""
 		features.tray.handle = &fakeTray{}
 		features.s.CloseToTray = true
-		featureTester.Frame()
+		render(features, featureTester)
 		featureTester.Advance(300 * time.Millisecond)
 		save(name+"-compact-125-tray-enabled.png", featureTester)
 		features.tray.handle = nil
@@ -395,25 +402,25 @@ func TestSnapshots(t *testing.T) {
 		}
 		links.WriteString("https://example.com/releases/file-00.zip\n无效文本\n")
 		features.taskList.preview, _ = tasklist.Parse(context.Background(), []byte(links.String()), nil)
-		featureTester.Frame()
+		render(features, featureTester)
 		save(name+"-compact-125-import.png", featureTester)
 		features.closeTaskList()
 		features.openExport()
-		featureTester.Frame()
+		render(features, featureTester)
 		save(name+"-compact-125-export.png", featureTester)
 		features.closeTaskList()
 		features.openSource("d3")
 		features.source.url = "https://example.com/driver-setup.exe?signature=renewed"
 		features.source.preview = download.SourcePreview{URL: "https://example.com/driver-setup.exe", Reason: "无法证明为同一资源，将从头下载"}
-		featureTester.Frame()
+		render(features, featureTester)
 		save(name+"-compact-125-source-reset.png", featureTester)
 		features.source.preview.Reuse = true
 		features.source.preview.Reason = "已有前缀已逐字节验证，可保留进度继续下载"
-		featureTester.Frame()
+		render(features, featureTester)
 		save(name+"-compact-125-source-reuse.png", featureTester)
 		features.source.saved = true
 		features.source.url = ""
-		featureTester.Frame()
+		render(features, featureTester)
 		save(name+"-compact-125-source-saved.png", featureTester)
 		features.closeSource()
 		features.engine.(*fakeEngine).items[0].ConnectionLimit = 4
@@ -422,9 +429,9 @@ func TestSnapshots(t *testing.T) {
 		features.engine.(*fakeEngine).items[0].WaitingConnections = 2
 		features.engine.(*fakeEngine).items[0].FallbackReason = ""
 		features.openDetails("d1")
-		featureTester.Frame()
+		render(features, featureTester)
 		save(name+"-compact-125-connections.png", featureTester)
-		featureTester.Wheel(600, 370, 0, 230)
+		featureTester.Wheel(ui.Point{X: 600, Y: 370}, 0, 230, true, 0)
 		featureTester.Advance(500 * time.Millisecond)
 		features.detailsConnections = "9"
 		features.applyTaskConnections()
@@ -432,11 +439,11 @@ func TestSnapshots(t *testing.T) {
 		features.engine.(*fakeEngine).items[0].ActiveConnections = 1
 		features.engine.(*fakeEngine).items[0].WaitingConnections = 0
 		features.engine.(*fakeEngine).items[0].FallbackReason = "服务器未提供可靠的 206、强 ETag 和未压缩表示"
-		featureTester.Frame()
+		render(features, featureTester)
 		save(name+"-compact-125-connections-error.png", featureTester)
 		features.detailsOpen = false
 		features.openSettings(0)
-		featureTester.Frame()
+		render(features, featureTester)
 		save(name+"-compact-125-connection-settings.png", featureTester)
 		features.settingsOpen = false
 	}

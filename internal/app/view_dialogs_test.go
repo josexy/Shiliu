@@ -2,12 +2,13 @@ package app
 
 import (
 	"fmt"
-	"go-downloader/internal/download"
-	"go-downloader/internal/settings"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
+
+	"go-downloader/internal/download"
+	"go-downloader/internal/settings"
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
@@ -17,7 +18,7 @@ func TestAdvancedFormTypingAndCreation(t *testing.T) {
 	engine := &fakeEngine{}
 	a := newTestApp(t, engine)
 	a.setAutoStart(false)
-	tt := testerFor(a)
+	tt := testerFor(t, a)
 	if err := tt.Click("高级新建"); err != nil {
 		t.Fatal(err)
 	}
@@ -35,7 +36,7 @@ func TestAdvancedFormTypingAndCreation(t *testing.T) {
 	if a.advanced.url != "https://example.com/private.bin" || a.advanced.dir != dir || a.advanced.fileName != "chosen.bin" {
 		t.Fatalf("form edits lost: %+v", a.advanced)
 	}
-	tt.Wheel(620, 420, 0, 400)
+	tt.Wheel(ui.Point{X: 620, Y: 420}, 0, 400, true, 0)
 	tt.Advance(500 * time.Millisecond)
 	if err := tt.Click("请求 Cookie"); err != nil {
 		t.Fatal(err)
@@ -84,7 +85,7 @@ func TestAdvancedValidationKeepsFormAndFolderIsPerTask(t *testing.T) {
 	}
 	a.advanced.url = "https://example.com/private"
 	a.advanced.headers = "Range: bytes=0-"
-	tt := testerFor(a)
+	tt := testerFor(t, a)
 	if err := tt.Click("创建下载"); err != nil {
 		t.Fatal(err)
 	}
@@ -99,7 +100,7 @@ func TestTaskDetailsUpdateAndCopySanitizedDiagnostics(t *testing.T) {
 	item.Total = -1
 	engine := &fakeEngine{items: []download.Item{item}}
 	a := newTestApp(t, engine)
-	tt := testerFor(a)
+	tt := testerFor(t, a)
 	if err := tt.Click("任务详情 sample.bin"); err != nil {
 		t.Fatal(err)
 	}
@@ -110,6 +111,7 @@ func TestTaskDetailsUpdateAndCopySanitizedDiagnostics(t *testing.T) {
 	engine.items[0].Error = "请求失败 https://user:private-password@example.com/a?token=private-query"
 	engine.items[0].RetryCount = 2
 	engine.items[0].ResumableKnown = true
+	engine.onChange()
 	tt.Frame()
 	if !tt.HasText("错误详情") || !tt.HasText("不支持，继续时重新下载") {
 		t.Fatalf("details did not follow engine changes: %q", tt.Texts())
@@ -122,6 +124,7 @@ func TestTaskDetailsUpdateAndCopySanitizedDiagnostics(t *testing.T) {
 		t.Fatalf("diagnostic is incomplete or contains credentials: %s", diagnostic)
 	}
 	engine.items = nil
+	engine.onChange()
 	tt.Frame()
 	if !tt.HasText("此任务已从列表移除") {
 		t.Fatal("details kept a removed task snapshot")
@@ -132,13 +135,13 @@ func TestRateLimitUIAppliesAndPersists(t *testing.T) {
 	engine := &fakeEngine{}
 	a := newTestApp(t, engine)
 	a.openSettings(0)
-	tt := testerFor(a)
+	tt := testerFor(t, a)
 	// Connection settings make this page scroll; bring the bandwidth row into view.
-	tt.Wheel(600, 400, 0, 280)
+	tt.Wheel(ui.Point{X: 600, Y: 400}, 0, 280, true, 0)
 	tt.Advance(500 * time.Millisecond)
 	if r, ok := tt.Find("全局限速 KB/s"); ok {
 		// The number widget also contains two step buttons; type in its text box.
-		tt.ClickAt(r.X+20, r.Y+r.H/2)
+		tt.ClickAt(ui.Point{X: r.X + 20, Y: r.Y + r.H/2})
 	} else {
 		t.Fatal("rate input is missing")
 	}
@@ -161,11 +164,12 @@ func TestRateLimitUIAppliesAndPersists(t *testing.T) {
 func TestFeatureDialogsFitCompactWindow(t *testing.T) {
 	for _, dark := range []bool{false, true} {
 		a := newTestApp(t, &fakeEngine{items: sampleItems()})
-		tt := testerFor(a)
-		tt.SetSize(960, 640)
+		tt := testerFor(t, a)
+		tt.Resize(960, 640)
 		tt.SetScale(1.25)
 		tt.SetDark(dark)
 		a.openAdvanced()
+		a.edited()
 		tt.Frame()
 		for _, label := range []string{"高级下载链接", "创建下载", "关闭高级新建"} {
 			if r, ok := tt.Find(label); !ok || r.Y < 0 || r.Y+r.H > 640 || r.X < 0 || r.X+r.W > 960 {
@@ -174,6 +178,7 @@ func TestFeatureDialogsFitCompactWindow(t *testing.T) {
 		}
 		a.clearAdvanced()
 		a.openDetails("d1")
+		a.edited()
 		tt.Frame()
 		if r, ok := tt.Find("复制诊断信息"); !ok || r.Y+r.H > 640 {
 			t.Fatalf("compact details footer is unreachable: %+v, found=%v", r, ok)
@@ -196,10 +201,40 @@ func TestDetailsDescribeWaitingPausedCompletedAndMissingFiles(t *testing.T) {
 		it.Missing = tc.missing
 		a := newTestApp(t, &fakeEngine{items: []download.Item{it}})
 		a.openDetails(it.ID)
-		tt := testerFor(a)
+		tt := testerFor(t, a)
 		if !tt.HasText(tc.want) || tt.HasText("剩 25 秒") || tt.HasText("等待测速") {
 			t.Fatalf("non-running details show stale transfer values: %q", tt.Texts())
 		}
+	}
+}
+
+func TestNestedDialogEscapeKeepsSettingsAndDraft(t *testing.T) {
+	a := newTestApp(t, &fakeEngine{})
+	a.openSettings(0)
+	tt := testerFor(t, a)
+	if err := tt.Click("分类目录规则…"); err != nil {
+		t.Fatal(err)
+	}
+	if err := tt.Click("新增目录规则"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Key(0, ui.KeyEscape)
+	if a.ruleEditor.open || !a.settingsOpen || len(a.s.DirectoryRules) > 0 || !tt.HasText("更改会自动保存") {
+		t.Fatal("Escape did not discard only the top dialog")
+	}
+	if err := tt.Click("代理"); err != nil {
+		t.Fatal(err)
+	}
+	if err := tt.Click("自定义"); err != nil {
+		t.Fatal(err)
+	}
+	if err := tt.Click("密码（可选）"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Type("test-only")
+	tt.Key(0, ui.KeyEscape)
+	if a.settingsOpen || a.store.LoadProxyPassword() != "test-only" {
+		t.Fatal("Escape did not persist the edited proxy password")
 	}
 }
 
@@ -207,7 +242,7 @@ func TestConnectionSettingsValidationAndPersistence(t *testing.T) {
 	f := &fakeEngine{}
 	a := newTestApp(t, f)
 	a.openSettings(0)
-	tt := testerFor(a)
+	tt := testerFor(t, a)
 	if err := tt.Click("全局连接上限"); err != nil {
 		t.Fatal(err)
 	}
@@ -233,12 +268,14 @@ func TestConnectionSettingsValidationAndPersistence(t *testing.T) {
 	}
 	a.settingsOpen = false
 	a.openAdvanced()
+	a.edited()
 	tt.Frame()
 	if a.advanced.connections != "4" {
 		t.Fatal("advanced form missed default")
 	}
 	a.advanced.url = "https://example.com/file"
 	a.advanced.connections = "1.5"
+	a.edited()
 	tt.Frame()
 	if err := tt.Click("创建下载"); err != nil {
 		t.Fatal(err)
@@ -247,6 +284,7 @@ func TestConnectionSettingsValidationAndPersistence(t *testing.T) {
 		t.Fatal("fractional connection count accepted")
 	}
 	a.advanced.connections = "3"
+	a.edited()
 	tt.Frame()
 	if err := tt.Click("创建下载"); err != nil {
 		t.Fatal(err)
@@ -265,7 +303,7 @@ func TestConnectionDetailsWaitingFallbackAndEdit(t *testing.T) {
 	f := &fakeEngine{items: []download.Item{it}}
 	a := newTestApp(t, f)
 	a.openDetails(it.ID)
-	tt := testerFor(a)
+	tt := testerFor(t, a)
 	if !tt.HasText("多连接分片 · 活动 2 · 等待 2 · 任务上限 4") {
 		t.Fatal("connection state missing")
 	}
@@ -289,6 +327,7 @@ func TestConnectionDetailsWaitingFallbackAndEdit(t *testing.T) {
 	}
 	f.items[0].TransferMode = "single"
 	f.items[0].FallbackReason = "文件小于 8 MiB，使用单连接"
+	f.onChange()
 	tt.Frame()
 	if !tt.HasText("文件小于 8 MiB") {
 		t.Fatal("fallback reason missing")
@@ -301,7 +340,7 @@ func TestAdvancedTaskRateValidation(t *testing.T) {
 	a.openAdvanced()
 	a.advanced.url = "https://example.com/rate"
 	a.advanced.rateKiB = "-1"
-	tt := testerFor(a)
+	tt := testerFor(t, a)
 	if err := tt.Click("创建下载"); err != nil {
 		t.Fatal(err)
 	}
@@ -309,6 +348,7 @@ func TestAdvancedTaskRateValidation(t *testing.T) {
 		t.Fatal("invalid rate created a task")
 	}
 	a.advanced.rateKiB = "128"
+	a.edited()
 	tt.Frame()
 	if err := tt.Click("创建下载"); err != nil {
 		t.Fatal(err)
@@ -324,7 +364,7 @@ func TestDetailsTaskRateEditing(t *testing.T) {
 	engine := &fakeEngine{items: []download.Item{it}}
 	a := newTestApp(t, engine)
 	a.openDetails("rate")
-	tt := testerFor(a)
+	tt := testerFor(t, a)
 	if a.detailsRate != "1" {
 		t.Fatal("details did not initialize from task")
 	}
@@ -359,7 +399,9 @@ func TestDetailsTaskRateEditing(t *testing.T) {
 	}
 	a.detailsOpen = false
 	engine.items[0].TaskRateLimit = 0
+	engine.onChange()
 	a.openDetails("rate")
+	a.edited()
 	tt.Frame()
 	if a.detailsRate != "0" {
 		t.Fatal("reopen retained stale draft")
@@ -372,19 +414,21 @@ func TestRuleEditorKeepsIdentityAndValidates(t *testing.T) {
 	a := newTestApp(t, &fakeEngine{})
 	a.s.DirectoryRules = []settings.DirectoryRule{{ID: "first", Enabled: true, Kind: "extension", Pattern: "zip", Dir: a.s.DownloadDir}, {ID: "second", Enabled: true, Kind: "domain", Pattern: "example.com", Dir: a.s.DownloadDir}}
 	a.openRules()
-	tt := testerFor(a)
+	tt := testerFor(t, a)
 	if err := tt.Click("规则条件 first"); err != nil {
 		t.Fatal(err)
 	}
 	tt.Key(ui.Cmd, ui.KeyA)
 	tt.Type("pd")
 	a.moveRule("first", 1)
+	a.edited()
 	tt.Frame()
 	tt.Type("f")
 	if a.ruleEditor.rows[1].rule.Pattern != "pdf" || a.ruleEditor.rows[0].rule.ID != "second" {
 		t.Fatal("reorder lost focus or field data")
 	}
 	a.ruleEditor.previewURL = "https://example.com/file.pdf"
+	a.edited()
 	tt.Frame()
 	if !tt.HasText("命中第 1 条（example.com）") {
 		t.Fatal(tt.Texts())
@@ -397,6 +441,7 @@ func TestRuleEditorKeepsIdentityAndValidates(t *testing.T) {
 		t.Fatal("bad edit replaced settings")
 	}
 	a.ruleEditor.rows[0].rule.Pattern = "example.com"
+	a.edited()
 	tt.Frame()
 	if err := tt.Click("保存规则"); err != nil {
 		t.Fatal(err)
@@ -406,6 +451,7 @@ func TestRuleEditorKeepsIdentityAndValidates(t *testing.T) {
 		t.Fatal(got, err)
 	}
 	a.openRules()
+	a.edited()
 	tt.Frame()
 	if err := tt.Click("删除规则 second"); err != nil {
 		t.Fatal(err)
@@ -423,7 +469,7 @@ func TestAdvancedDirectoryPrefillDoesNotOverrideRules(t *testing.T) {
 	a.s.DirectoryRules = []settings.DirectoryRule{{ID: "zip", Enabled: true, Kind: "extension", Pattern: "zip", Dir: t.TempDir()}}
 	a.openAdvanced()
 	a.advanced.url = "https://example.com/file.zip"
-	tt := testerFor(a)
+	tt := testerFor(t, a)
 	if a.advanced.dirOverride || !tt.HasText("命中第 1 条") {
 		t.Fatal("default prefill bypassed rules")
 	}
@@ -477,8 +523,8 @@ func TestScheduleEditorValidationSaveAndReopen(t *testing.T) {
 	f := &fakeEngine{items: []download.Item{it}}
 	a := newTestApp(t, f)
 	a.openDetails(it.ID)
-	tt := testerFor(a)
-	tt.SetSize(960, 640)
+	tt := testerFor(t, a)
+	tt.Resize(960, 640)
 	tt.SetScale(1.25)
 	if err := tt.Click("下载计划…"); err != nil {
 		t.Fatal(err)

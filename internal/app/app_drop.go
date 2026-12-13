@@ -2,11 +2,13 @@ package app
 
 import (
 	"fmt"
-	"github.com/egoist/mygo/transfer"
-	"github.com/egoist/mygo/ui"
-	"go-downloader/internal/tasklist"
 	"net/url"
 	"strings"
+
+	"github.com/egoist/mygo/transfer"
+	"github.com/egoist/mygo/ui"
+
+	"go-downloader/internal/tasklist"
 )
 
 var dropOptions = transfer.DropOptions{Formats: []transfer.Format{transfer.URIList, transfer.Text, transfer.FileList}, Operations: transfer.Copy}
@@ -111,28 +113,21 @@ func (a *app) beginDrop(data transfer.Data) {
 	})
 }
 
-func (a *app) dropTarget(c *ui.Context, card ui.Element) bool {
-	_, hover := ui.DataDragOver(card, dropOptions)
-	hover = card.FileDragOver() || hover
-	if drop, ok := ui.DropData(card, dropOptions); ok {
-		if !a.dropSeen {
-			a.restoreQuickInput = a.quickInput.Focused(c)
-			a.dropSeen = true
-			a.beginDrop(drop.Data)
-		}
-	} else if paths := card.DroppedFiles(); len(paths) > 0 {
-		if !a.dropSeen {
-			a.restoreQuickInput = a.quickInput.Focused(c)
-			a.dropSeen = true
-			data, err := transfer.FileData(append([]string(nil), paths...)...)
-			if err != nil {
-				a.toast("投放路径无效，请使用导入 TXT")
-			} else {
-				a.beginDrop(data)
-			}
-		}
-	} else {
-		a.dropSeen = false
+func (a *app) dropTarget(card ui.Element, hover *ui.Signal[bool], focused func() bool) {
+	accept := func(data transfer.Data) {
+		a.restoreQuickInput = focused()
+		a.beginDrop(data)
+		a.edited()
 	}
-	return hover
+	card.OnDataDragOver(func(_ transfer.Offer, over bool) { hover.Set(over) }).
+		OnDataDrop(dropOptions, func(drop transfer.Drop) { accept(drop.Data) })
+	card.OnFileDragOver(hover.Set).OnFileDrop(func(paths []string) {
+		data, err := transfer.FileData(paths...)
+		if err != nil {
+			a.toast("投放路径无效，请使用导入 TXT")
+			a.edited()
+			return
+		}
+		accept(data)
+	})
 }

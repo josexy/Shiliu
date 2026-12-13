@@ -3,8 +3,10 @@ package app
 import (
 	"fmt"
 	"math"
+	"slices"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/chart"
 
@@ -18,7 +20,7 @@ func historySpeedLabel(value float64) string {
 	return formatSpeed(value)
 }
 
-func historySummary(samples []download.SpeedSample, it download.Item) (string, float64) {
+func historySummary(samples []download.SpeedSample, state download.State) (string, float64) {
 	peak := 0.0
 	valid, gaps := 0, 0
 	for _, p := range samples {
@@ -39,7 +41,7 @@ func historySummary(samples []download.SpeedSample, it download.Item) (string, f
 	if !last.Gap {
 		current = historySpeedLabel(last.BytesPerSecond)
 	}
-	if it.State != download.StateConnecting && it.State != download.StateDownloading {
+	if state != download.StateConnecting && state != download.StateDownloading {
 		current = "0 B/s"
 	}
 	return fmt.Sprintf("当前 %s · 峰值 %s · 有效 %d 点 · 缺口 %d · 最近 %s", current, historySpeedLabel(peak), valid, gaps, last.At.Format("15:04:05")), peak
@@ -75,12 +77,20 @@ func historyLines(samples []download.SpeedSample, now time.Time, peak float64) [
 	return lines
 }
 
-func (a *app) speedHistorySection(c *ui.Context, it download.Item) {
-	samples := a.engine.History(it.ID)
-	summary, peak := historySummary(samples, it)
+func (a *app) speedHistorySection(current ui.Reader[download.Item]) {
+	history := ui.NewMemoFunc(func() []download.SpeedSample {
+		a.transfers.Get()
+		return a.engine.History(current.Get().ID)
+	}, slices.Equal[[]download.SpeedSample])
+	state := ui.NewMemo(func() download.State { return current.Get().State })
+	ui.Dynamic(func() { a.drawHistory(history.Get(), state.Get()) })
+}
+
+func (a *app) drawHistory(samples []download.SpeedSample, state download.State) {
+	summary, peak := historySummary(samples, state)
 	p := a.palette
-	ui.Text(c, "最近 120 秒速度").FontSize(14).Bold()
-	ui.Text(c, summary).FontSize(12).TextColor(p.Muted)
+	ui.Text("最近 120 秒速度").Style(s.FontSize(14), s.FontWeight(s.Bold))
+	ui.Text(summary).Style(s.FontSize(12), s.TextColor(p.Muted))
 	unit, divisor := "B/s", 1.0
 	if peak >= 1024*1024*1024 {
 		unit, divisor = "GB/s", 1024*1024*1024
@@ -89,14 +99,16 @@ func (a *app) speedHistorySection(c *ui.Context, it download.Item) {
 	} else if peak >= 1024 {
 		unit, divisor = "KB/s", 1024
 	}
-	ui.Text(c, "速度（"+unit+"）").FontSize(11).TextColor(p.Muted)
+	ui.Text("速度（"+unit+"）").Style(s.FontSize(11), s.TextColor(p.Muted))
 	y := chart.NewLinear(0, max(1, peak/divisor)).Nice(3)
 	ticks := y.Ticks(3)
 	lines := historyLines(samples, a.now, y.Hi*divisor)
-	axes := chart.Axes{Left: ticks, Bottom: []chart.Tick{{At: 0, Label: "-120 秒"}, {At: 0.5, Label: "-60 秒"}, {At: 1, Label: "现在"}}, Label: func(_ chart.Side, tick chart.Tick) { ui.Text(c, tick.Label).FontSize(11).NoWrap().TextColor(p.Muted) }}
-	c.Key("history-chart-" + it.ID)
-	chart.Plot(c, axes, func(area ui.Element) {
-		area.Background(p.Canvas).Clip().Draw(func(painter *ui.Painter, r ui.Rect) {
+	axes := chart.Axes{Gap: 8, Left: ticks, Bottom: []chart.Tick{{At: 0, Label: "-120 秒"}, {At: 0.5, Label: "-60 秒"}, {At: 1, Label: "现在"}}, Label: func(_ chart.Side, tick chart.Tick) {
+		ui.Text(tick.Label).Style(s.FontSize(11), s.NoWrap(true), s.TextColor(p.Muted))
+	}}
+
+	chart.Plot(axes, func(area ui.Element) {
+		area.Style(s.Background(p.Canvas), s.Overflow(s.Clip)).Draw(func(painter *ui.Painter, r ui.Rect) {
 			for _, tick := range ticks {
 				at := chart.Y(r, tick.At)
 				painter.Line(r.X, at, r.X+r.W, at, 1, p.CurveGrid)
@@ -113,6 +125,6 @@ func (a *app) speedHistorySection(c *ui.Context, it download.Item) {
 				}
 			}
 		})
-	}).Height(145).Gap(8).Padding(0, 24, 0, 0).Label("最近 120 秒下载速度曲线").Description(summary)
-	ui.Text(c, "按实际网络接收量采样，包含重试流量；断开处表示缺口。仅保留本次运行。").FontSize(11).TextColor(p.Muted)
+	}).Style(s.Height(145), s.Padding(0, 24, 0, 0)).Label("最近 120 秒下载速度曲线").Description(summary)
+	ui.Text("按实际网络接收量采样，包含重试流量；断开处表示缺口。仅保留本次运行。").Style(s.FontSize(11), s.TextColor(p.Muted))
 }

@@ -60,8 +60,9 @@ func (a *app) addDownloads() {
 }
 
 // pasteClipboard appends the clipboard's links to the input.
-func (a *app) pasteClipboard(c *ui.Context) {
-	text := strings.TrimSpace(c.ReadClipboard())
+func (a *app) pasteClipboard() {
+	c := ui.Current()
+	text := strings.TrimSpace(c.Clipboard().Text())
 	if text == "" {
 		a.toast("剪贴板里没有文本")
 		return
@@ -142,26 +143,24 @@ func (a *app) revealDownloadDir() {
 }
 
 // copyURL puts a download's link on the clipboard.
-func (a *app) copyURL(c *ui.Context, it download.Item) {
+func (a *app) copyURL(it download.Item) {
+	c := ui.Current()
 	a.suppressClipboardCopy(it.URL)
-	c.WriteClipboard(it.URL)
+	c.Clipboard().SetText(it.URL)
 	a.toast("已复制链接")
 }
 
 // copyPath puts a download's path on the clipboard.
-func (a *app) copyPath(c *ui.Context, it download.Item) {
+func (a *app) copyPath(it download.Item) {
+	c := ui.Current()
 	a.suppressClipboardCopy(it.Path)
-	c.WriteClipboard(it.Path)
+	c.Clipboard().SetText(it.Path)
 	a.toast("已复制保存路径")
 }
 
 // selectedIDs returns the chosen downloads' IDs.
 func (a *app) selectedIDs() []string {
-	ids := make([]string, 0, a.selection.Len())
-	for id := range a.selection.All() {
-		ids = append(ids, id)
-	}
-	return ids
+	return a.selection.Keys()
 }
 
 // findItems returns the current state of the given downloads.
@@ -241,7 +240,7 @@ func (a *app) removeNow(ids []string, deleteFiles bool) {
 	}
 	a.engine.RemoveMany(ids, deleteFiles)
 	for _, id := range ids {
-		a.selection.Remove(id)
+		a.selection.Delete(id)
 	}
 	if len(ids) == 1 {
 		a.toast("已移除下载")
@@ -264,7 +263,7 @@ func (a *app) clearCompleted() {
 // removeFromList is the context menu's quiet removal.
 func (a *app) removeFromList(it download.Item) {
 	a.engine.Remove(it.ID, false)
-	a.selection.Remove(it.ID)
+	a.selection.Delete(it.ID)
 	a.toast("已从列表移除")
 }
 
@@ -278,7 +277,7 @@ func (a *app) deleteFile(it download.Item) {
 		deleteOption: false,
 		onConfirm: func(bool) {
 			a.engine.Remove(it.ID, true)
-			a.selection.Remove(it.ID)
+			a.selection.Delete(it.ID)
 			a.toast("已删除文件")
 		},
 	}

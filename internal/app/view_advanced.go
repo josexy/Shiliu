@@ -3,89 +3,80 @@ package app
 import (
 	"strings"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"go-downloader/internal/appinfo"
 )
 
-func (a *app) advancedModal(c *ui.Context) {
-	if a.advancedWasOpen && !a.advanced.open {
-		a.clearAdvanced()
-	}
-	if !a.advanced.open {
-		return
-	}
-	a.advancedWasOpen = true
+func (a *app) advancedModal() {
 	p := a.palette
-	width, height := c.Size()
-	c.Key("advanced-dialog")
-	ui.Modal(c, &a.advanced.open, func() {
-		ui.Column(c).Width(min(620, width-100)).Gap(14).Children(func() {
-			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-				ui.Icon(c, icoPlus).FontSize(18).TextColor(p.Accent)
-				ui.Text(c, "高级新建下载").FontSize(20).Bold().Grow(1)
-				iconButton(c, p, "关闭高级新建", icoX, false, a.clearAdvanced)
+	size := ui.Current().Size()
+	a.dialog(&a.advanced.open, a.clearAdvanced, func() {
+		ui.Column().Style(s.Width(func() float32 { return min(620, size.Get().Width-100) }), s.Gap(14)).Children(func() {
+			ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
+				ui.Icon(icoPlus).Style(s.FontSize(18), s.TextColor(p.Accent))
+				ui.Text("高级新建下载").Style(s.FontSize(20), s.FontWeight(s.Bold), s.Grow(1))
+				a.iconButton(p, "关闭高级新建", icoX, false, a.clearAdvanced)
 			})
-			ui.Text(c, "为单个任务指定文件和请求信息。").FontSize(13).TextColor(p.Muted)
-			ui.Scroll(c).Height(min(435, max(180, height-250))).Gap(12).Children(func() {
-				ui.Field(c, "下载链接", func() {
-					c.Key("advanced-url")
-					ui.TextInput(c, &a.advanced.url).Label("高级下载链接").Placeholder("https://example.com/file.zip").AutoFocus()
-				})
-				ui.Field(c, "保存位置", func() {
-					ui.Row(c).Gap(8).Children(func() {
-						c.Key("advanced-dir")
-						ui.TextInput(c, &a.advanced.dir).Label("任务保存位置").Grow(1).OnChange(func() { a.advanced.dirOverride = true })
-						ui.Button(c, "选择…").OnClick(a.chooseAdvancedFolder)
+			ui.Text("为单个任务指定文件和请求信息。").Style(s.FontSize(13), s.TextColor(p.Muted))
+			ui.ScrollView().Style(s.Height(func() float32 { return min(435, max(180, size.Get().Height-250)) }), s.Gap(12)).
+				Children(func() {
+					ui.Field("下载链接", func() {
+						ui.TextInput(bind(a, &a.advanced.url)).Placeholder("https://example.com/file.zip").Key("advanced-url").
+							Label("高级下载链接").AutoFocus()
 					})
+					ui.Field("保存位置", func() {
+						ui.Row().Style(s.Gap(8)).Children(func() {
+							ui.TextInput(bind(a, &a.advanced.dir, func() { a.advanced.dirOverride = true })).Key("advanced-dir").
+								Label("任务保存位置").Style(s.Grow(1))
+							ui.Button("选择…").OnClick(a.action(a.chooseAdvancedFolder))
+						})
+					})
+					ui.Field("文件名（可选）", func() {
+						ui.TextInput(bind(a, &a.advanced.fileName)).Placeholder("留空时自动识别文件名").Key("advanced-name").Label("任务文件名")
+					})
+					ui.Checkbox(bind(a, &a.advanced.dirOverride), "自定义目录（覆盖分类规则）").Key("advanced-dir-override")
+					ui.Text(observe(a, a.advancedDirectoryPreview)).Style(s.FontSize(12), s.TextColor(p.Muted), s.SingleLine(true)).
+						Tooltip(observe(a, a.advancedDirectoryPreview))
+					ui.Field("任务限速（KB/s，0 表示不另设上限）", func() {
+						ui.TextInput(bind(a, &a.advanced.rateKiB)).Placeholder("0 表示不另设任务上限").Key("advanced-task-rate").Label("高级任务限速 KB/s")
+					})
+					ui.Field("预期 SHA-256（可选）", func() {
+						ui.TextInput(bind(a, &a.advanced.expectedSHA)).Placeholder("留空时不校验；否则填写 64 位十六进制摘要").Key("advanced-sha256").
+							Label("高级预期 SHA-256").Style(s.FontSize(12))
+					})
+					ui.Field("任务连接数（1–8）", func() {
+						ui.TextInput(bind(a, &a.advanced.connections)).Key("advanced-connections").Label("高级任务连接数")
+					})
+					ui.Field("Referer（可选）", func() {
+						ui.TextInput(bind(a, &a.advanced.referer)).Placeholder("https://example.com/").Key("advanced-referer").
+							Label("请求来源 Referer")
+					})
+					ui.Field("Cookie（可选）", func() {
+						ui.TextInput(bind(a, &a.advanced.cookie)).Password(true).Placeholder("仅在本次运行中使用").Key("advanced-cookie").
+							Label("请求 Cookie")
+					})
+					ui.Field("其他请求头（可选）", func() {
+						ui.TextArea(bind(a, &a.advanced.headers)).Placeholder("每行一个，例如 User-Agent: " + appinfo.Product).
+							Key("advanced-headers").Style(s.Height(78)).Label("自定义请求头")
+					})
+					ui.Text("请求头仅在本次运行中保留；重启后可用同一链接补填，已有进度会保留。更新已有任务时沿用原保存路径。").Style(s.FontSize(12), s.TextColor(p.Muted))
+					a.scheduleFields("advanced", &a.advanced.schedule)
 				})
-				ui.Field(c, "文件名（可选）", func() {
-					c.Key("advanced-name")
-					ui.TextInput(c, &a.advanced.fileName).Label("任务文件名").Placeholder("留空时自动识别文件名")
+			a.errorText(&a.advanced.err)
+			ui.Divider().Style(s.Background(p.Divider))
+			ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
+				ui.Text("启用计划时按计划开始").Style(s.FontSize(12), s.TextColor(p.Muted), s.Grow(1))
+				ui.Button("取消").OnClick(a.action(a.clearAdvanced))
+				label := observe(a, func() string {
+					if a.advanced.busy {
+						return "正在创建…"
+					}
+					return "创建下载"
 				})
-				c.Key("advanced-dir-override")
-				ui.Checkbox(c, &a.advanced.dirOverride, "自定义目录（覆盖分类规则）")
-				ui.Text(c, a.advancedDirectoryPreview()).FontSize(12).TextColor(p.Muted).SingleLine().Tooltip(a.advancedDirectoryPreview())
-				ui.Field(c, "任务限速（KB/s，0 表示不另设上限）", func() {
-					c.Key("advanced-task-rate")
-					ui.TextInput(c, &a.advanced.rateKiB).Label("高级任务限速 KB/s").Placeholder("0 表示不另设任务上限")
-				})
-				ui.Field(c, "预期 SHA-256（可选）", func() {
-					c.Key("advanced-sha256")
-					ui.TextInput(c, &a.advanced.expectedSHA).Label("高级预期 SHA-256").FontSize(12).Placeholder("留空时不校验；否则填写 64 位十六进制摘要")
-				})
-				ui.Field(c, "任务连接数（1–8）", func() {
-					c.Key("advanced-connections")
-					ui.TextInput(c, &a.advanced.connections).Label("高级任务连接数")
-				})
-				ui.Field(c, "Referer（可选）", func() {
-					c.Key("advanced-referer")
-					ui.TextInput(c, &a.advanced.referer).Label("请求来源 Referer").Placeholder("https://example.com/")
-				})
-				ui.Field(c, "Cookie（可选）", func() {
-					c.Key("advanced-cookie")
-					ui.TextInput(c, &a.advanced.cookie).Password().Label("请求 Cookie").Placeholder("仅在本次运行中使用")
-				})
-				ui.Field(c, "其他请求头（可选）", func() {
-					c.Key("advanced-headers")
-					ui.TextArea(c, &a.advanced.headers).Height(78).Label("自定义请求头").Placeholder("每行一个，例如 User-Agent: " + appinfo.Product)
-				})
-				ui.Text(c, "请求头仅在本次运行中保留；重启后可用同一链接补填，已有进度会保留。更新已有任务时沿用原保存路径。").FontSize(12).TextColor(p.Muted)
-				a.scheduleFields(c, "advanced", &a.advanced.schedule)
-			})
-			if a.advanced.err != "" {
-				ui.Text(c, a.advanced.err).FontSize(12).TextColor(p.Danger)
-			}
-			ui.Divider(c).Background(p.Divider)
-			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, "启用计划时按计划开始").FontSize(12).TextColor(p.Muted).Grow(1)
-				ui.Button(c, "取消").OnClick(a.clearAdvanced)
-				label := "创建下载"
-				if a.advanced.busy {
-					label = "正在创建…"
-				}
-				ui.PrimaryButton(c, label).Disabled(a.advanced.busy || strings.TrimSpace(a.advanced.url) == "").OnClick(a.submitAdvanced)
+				ui.PrimaryButton(label).Disabled(observe(a, func() bool { return a.advanced.busy || strings.TrimSpace(a.advanced.url) == "" })).OnClick(a.action(a.submitAdvanced))
 			})
 		})
-	}).Background(p.Card).Radius(14).Border(1, p.Border)
+	})
 }

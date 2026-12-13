@@ -4,61 +4,70 @@ import (
 	"fmt"
 	"strings"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
 // addCard is the batch URL input above the list.
-func (a *app) addCard(c *ui.Context) {
-	a.drawAddCard(c, func(card ui.Element) bool { return a.dropTarget(c, card) })
+func (a *app) addCard() {
+	a.drawAddCard(false)
 }
 
-func (a *app) drawAddCard(c *ui.Context, hoverState func(ui.Element) bool) {
+func (a *app) drawAddCard(previewHover bool) {
+	var input ui.Element
 	p := a.palette
-	card := ui.Column(c).Padding(16, 18).Gap(10).Radius(12).Background(p.Card).Border(1, p.Border).Label("下载添加区")
-	hover := hoverState(card)
-	if hover {
-		card.BorderColor(p.Accent).Background(p.SelectionFill)
-	}
+	card := ui.Column().Style(s.Padding(16, 18), s.Gap(10), s.Radius(12), s.Background(p.Card), s.BorderWidth(1),
+		s.BorderColor(p.Border)).Label("下载添加区")
+	hover := ui.NewSignal(previewHover)
+	a.dropTarget(card, hover, func() bool { return input.Focused() })
+	card.Style(s.Dynamic(func() s.Attr {
+		if hover.Get() {
+			return s.Of(s.BorderColor(p.Accent), s.Background(p.SelectionFill))
+		}
+		return s.Attr{}
+	}))
 	card.Children(func() {
-		ui.Row(c).AlignItems(ui.Center).Gap(8).Children(func() {
-			ui.Icon(c, icoLink).FontSize(16).TextColor(p.Accent)
-			ui.Text(c, "新建下载").FontSize(14).Bold().Grow(1)
-			smallButton(c, "导入 TXT").OnClick(a.openImport)
-			smallButton(c, "导出清单").OnClick(a.openExport)
-			ui.Text(c, "支持 HTTP / HTTPS").FontSize(12).TextColor(p.Muted)
+		ui.Row().Style(s.Align(s.Center), s.Gap(8)).Children(func() {
+			ui.Icon(icoLink).Style(s.FontSize(16), s.TextColor(p.Accent))
+			ui.Text("新建下载").Style(s.FontSize(14), s.FontWeight(s.Bold), s.Grow(1))
+			smallButton("导入 TXT").OnClick(a.action(a.openImport))
+			smallButton("导出清单").OnClick(a.action(a.openExport))
+			ui.Text("支持 HTTP / HTTPS").Style(s.FontSize(12), s.TextColor(p.Muted))
 		})
-		dropHint(c, p, hover)
-		c.Key("quick-url-input")
-		ui.TextArea(c, &a.input).Bind(&a.quickInput).MinHeight(60).Height(60).FontSize(13).Background(p.Canvas).Label("下载链接输入").
-			Placeholder("粘贴下载链接，每行一个…")
-		if a.focusQuickInput {
-			a.quickInput.Focus(c)
-			a.focusQuickInput = false
-		}
-		if a.inputErr != "" {
-			ui.Text(c, a.inputErr).FontSize(12).TextColor(p.Danger).SingleLine().Tooltip(a.inputErr)
-		}
-		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, linkHint(a.input)).FontSize(12).TextColor(p.Muted).Grow(1)
-			ui.Text(c, "Ctrl+Enter 添加").FontSize(11).TextColor(p.Muted)
-			smallButton(c, "高级新建").OnClick(a.openAdvanced)
-			if smallButton(c, "粘贴").Clicked() {
-				a.pasteClipboard(c)
+		ui.Dynamic(func() { dropHint(p, hover.Get()) })
+		draft := bind(a, &a.input)
+		input = ui.TextArea(draft).
+			Placeholder("粘贴下载链接，每行一个…").Key("quick-url-input").Style(s.MinHeight(60), s.Height(60), s.FontSize(13),
+			s.Background(p.Canvas)).Label("下载链接输入")
+
+		ui.Watch(field(a, &a.focusQuickInput), func(focus, _ bool) {
+			if focus {
+				input.Focus()
+				a.focusQuickInput = false
+				a.edited()
 			}
-			if ui.PrimaryButton(c, "添加").FontSize(13).Padding(7, 20).Radius(7).
-				Disabled(a.addBusy || strings.TrimSpace(a.input) == "").Clicked() {
-				a.addDownloads()
-			}
+		})
+		ui.Show(observe(a, func() bool { return a.inputErr != "" }), func() {
+			ui.Text(field(a, &a.inputErr)).Style(s.FontSize(12), s.TextColor(p.Danger), s.SingleLine(true)).Tooltip(field(a, &a.inputErr))
+		})
+		ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
+			ui.Text(func() string { return linkHint(draft.Get()) }).Style(s.FontSize(12), s.TextColor(p.Muted), s.Grow(1))
+			ui.Text("Ctrl+Enter 添加").Style(s.FontSize(11), s.TextColor(p.Muted))
+			smallButton("高级新建").OnClick(a.action(a.openAdvanced))
+			smallButton("粘贴").OnClick(a.action(a.pasteClipboard))
+			ui.PrimaryButton("添加").Style(s.FontSize(13), s.Padding(7, 20), s.Radius(7)).
+				Disabled(observe(a, func() bool { return a.addBusy || strings.TrimSpace(a.input) == "" })).
+				OnClick(a.action(a.addDownloads))
 		})
 	})
 }
 
-func dropHint(c *ui.Context, p palette, hover bool) {
+func dropHint(p palette, hover bool) {
 	label := "可拖入 HTTP/HTTPS 链接或 TXT；其他格式请使用粘贴/导入"
 	if hover {
 		label = "释放以预览链接或 TXT，确认后才会创建下载"
 	}
-	ui.Text(c, label).FontSize(12).TextColor(p.Muted)
+	ui.Text(label).Style(s.FontSize(12), s.TextColor(p.Muted))
 }
 
 // linkHint counts the links in the input.

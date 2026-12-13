@@ -3,6 +3,7 @@ package app
 import (
 	"fmt"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"go-downloader/internal/appinfo"
@@ -18,8 +19,8 @@ var appIcon = func() *ui.Bitmap {
 	return icon
 }()
 
-func appLogo(c *ui.Context, size float32) {
-	ui.Image(c, appIcon).Size(size, size).Shrink(0).Label(appinfo.Name + "图标")
+func appLogo(size float32) {
+	ui.Image(appIcon).Style(s.Width(size), s.Height(size), s.NoShrink(true)).Label(appinfo.Name + "图标")
 }
 
 // svgIcon builds a 24×24 stroke icon from its shapes, in the color of the text

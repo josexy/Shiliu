@@ -37,7 +37,6 @@ func (a *app) openAdvanced() {
 
 func (a *app) clearAdvanced() {
 	a.advanced = advancedState{generation: a.advanced.generation + 1}
-	a.advancedWasOpen = false
 }
 
 func (a *app) chooseAdvancedFolder() {

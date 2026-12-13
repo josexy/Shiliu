@@ -1,8 +1,9 @@
 package app
 
 import (
-	"fmt"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
+
 	"go-downloader/internal/download"
 )
 
@@ -47,50 +48,68 @@ func verificationLabel(state download.VerificationState) string {
 	}
 }
 
-func (a *app) verificationControls(c *ui.Context, it download.Item) {
+func (a *app) verificationControls(current ui.Reader[download.Item]) {
 	p := a.palette
-	ui.Field(c, "预期 SHA-256（可选）", func() {
-		c.Key("details-sha256-" + it.ID)
-		ui.TextInput(c, &a.detailsSHA).Label("预期 SHA-256").FontSize(12).Placeholder("64 位十六进制摘要；清空可关闭校验").OnSubmit(a.saveExpectedSHA)
+	ui.Field("预期 SHA-256（可选）", func() {
+		ui.TextInput(bind(a, &a.detailsSHA)).Placeholder("64 位十六进制摘要；清空可关闭校验").OnSubmit(a.action(a.saveExpectedSHA)).
+			Key("details-sha256-" + a.detailsID).Label("预期 SHA-256").Style(s.FontSize(12))
 	})
-	ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-		color := p.Muted
-		if it.VerificationState == download.VerificationMatched {
-			color = p.Success
-		}
-		if it.VerificationState == download.VerificationFailed || it.VerificationState == download.VerificationMismatched {
-			color = p.Danger
-		}
-		if it.VerificationState == download.VerificationChecking {
-			color = p.Accent
-		}
-		ui.Text(c, "完整性："+verificationLabel(it.VerificationState)).FontSize(13).Grow(1).TextColor(color)
-		ui.Button(c, "保存摘要").OnClick(a.saveExpectedSHA)
-		if it.VerificationState == download.VerificationChecking || it.VerificationQueued {
-			ui.Button(c, "取消校验").OnClick(func() { a.engine.CancelVerification(it.ID) })
-		} else {
-			ui.Button(c, "重新校验").Disabled(it.ExpectedSHA256 == "" || it.State != download.StateCompleted || it.Missing).OnClick(a.startVerification)
+	ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
+		ui.Text(func() string { return "完整性：" + verificationLabel(current.Get().VerificationState) }).
+			Style(s.FontSize(13), s.Grow(1), s.TextColor(func() s.Color {
+				switch current.Get().VerificationState {
+				case download.VerificationMatched:
+					return p.Success
+				case download.VerificationFailed, download.VerificationMismatched:
+					return p.Danger
+				case download.VerificationChecking:
+					return p.Accent
+				default:
+					return p.Muted
+				}
+			}))
+		ui.Button("保存摘要").OnClick(a.action(a.saveExpectedSHA))
+		ui.Show(func() bool {
+			it := current.Get()
+			return it.VerificationState == download.VerificationChecking || it.VerificationQueued
+		}, func() {
+			ui.Button("取消校验").OnClick(a.action(func() { a.engine.CancelVerification(a.detailsID) }))
+		}, func() {
+			ui.Button("重新校验").Disabled(func() bool {
+				it := current.Get()
+				return it.ExpectedSHA256 == "" || it.State != download.StateCompleted || it.Missing
+			}).OnClick(a.action(a.startVerification))
+		})
+	})
+	ui.Show(func() bool { return current.Get().VerificationState == download.VerificationChecking }, func() {
+		ui.Text(func() string {
+			it := current.Get()
+			return "已校验 " + formatBytes(it.VerificationDone) + " / " + formatBytes(it.VerificationTotal)
+		}).Style(s.FontSize(12), s.TextColor(p.Muted))
+		ui.Box().Style(s.Height(5), s.Width(s.Fill), s.Background(p.Track), s.Radius(3)).Label("SHA-256 校验进度").Children(func() {
+			ui.Box().Style(s.Height(5), s.Background(p.Accent), s.Width(func() s.Length {
+				it := current.Get()
+				if it.VerificationTotal <= 0 {
+					return s.Px(0)
+				}
+				return s.Percent(min(100, 100*float32(it.VerificationDone)/float32(it.VerificationTotal)))
+			}))
+		})
+	})
+	a.errorText(&a.detailsSHAErr)
+	ui.DynamicOn(func() string { return current.Get().VerificationError }, func(message string) {
+		if message != "" {
+			ui.Text(download.DiagnosticText(message)).Style(s.FontSize(12), s.TextColor(p.Danger))
 		}
 	})
-	if it.VerificationState == download.VerificationChecking {
-		ui.Text(c, fmt.Sprintf("已校验 %s / %s", formatBytes(it.VerificationDone), formatBytes(it.VerificationTotal))).FontSize(12).TextColor(p.Muted)
-		ratio := float32(0)
-		if it.VerificationTotal > 0 {
-			ratio = min(1, float32(it.VerificationDone)/float32(it.VerificationTotal))
+	ui.DynamicOn(func() download.VerificationResult { return current.Get().LastVerification }, func(last download.VerificationResult) {
+		if !last.CheckedAt.IsZero() {
+			ui.Text("上次结果："+verificationLabel(last.State)+" · "+last.CheckedAt.Local().Format("2006-01-02 15:04:05")).
+				Style(s.FontSize(12), s.TextColor(p.Muted))
+			if last.ActualSHA256 != "" {
+				ui.Text("上次实际摘要："+last.ActualSHA256).Style(s.FontSize(12), s.TextColor(p.Muted)).Selectable()
+			}
 		}
-		ui.Box(c).Height(5).FillWidth().Background(p.Track).Radius(3).Label("SHA-256 校验进度").Children(func() { ui.Box(c).Height(5).WidthPercent(100 * ratio).Background(p.Accent) })
-	}
-	if a.detailsSHAErr != "" {
-		ui.Text(c, a.detailsSHAErr).FontSize(12).TextColor(p.Danger)
-	}
-	if it.VerificationError != "" {
-		ui.Text(c, download.DiagnosticText(it.VerificationError)).FontSize(12).TextColor(p.Danger)
-	}
-	if last := it.LastVerification; !last.CheckedAt.IsZero() {
-		ui.Text(c, "上次结果："+verificationLabel(last.State)+" · "+last.CheckedAt.Local().Format("2006-01-02 15:04:05")).FontSize(12).TextColor(p.Muted)
-		if last.ActualSHA256 != "" {
-			ui.Text(c, "上次实际摘要："+last.ActualSHA256).FontSize(12).Selectable().TextColor(p.Muted)
-		}
-	}
-	ui.Text(c, "校验只反映检查时的文件内容；重启后需重新执行。摘要不匹配不会自动删除或重新下载文件。").FontSize(12).TextColor(p.Muted)
+	})
+	ui.Text("校验只反映检查时的文件内容；重启后需重新执行。摘要不匹配不会自动删除或重新下载文件。").Style(s.FontSize(12), s.TextColor(p.Muted))
 }

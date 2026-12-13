@@ -1,24 +1,30 @@
 package app
 
 import (
-	"fmt"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
+
 	"go-downloader/internal/download"
 )
 
-func (a *app) clipboardPrompt(c *ui.Context) {
-	if a.tray.hidden || len(a.clipboard.pending) == 0 || !a.s.ClipboardPrompts {
-		return
-	}
-	p := a.palette
-	c.Key("clipboard-prompt")
-	ui.Row(c).Padding(10, 12).Gap(10).AlignItems(ui.Center).Radius(8).Background(p.AccentTint).Border(1, p.AccentBorder).Children(func() {
-		ui.Column(c).Grow(1).Gap(4).Children(func() {
-			ui.Text(c, fmt.Sprintf("剪贴板发现 %d 个新链接", len(a.clipboard.pending))).FontSize(13).Bold()
-			preview := download.DiagnosticURL(a.clipboard.pending[0])
-			ui.Text(c, preview).FontSize(12).SingleLine().TextColor(p.Muted).Tooltip(preview)
+func (a *app) clipboardPrompt() {
+	ui.Show(observe(a, func() bool { return !a.tray.hidden && len(a.clipboard.pending) > 0 && a.s.ClipboardPrompts }), func() {
+		p := a.palette
+		ui.Row().Key("clipboard-prompt").Style(s.Padding(10, 12), s.Gap(10), s.Align(s.Center), s.Radius(8),
+			s.Background(p.AccentTint), s.BorderWidth(1), s.BorderColor(p.AccentBorder)).Children(func() {
+			ui.Column().Style(s.Grow(1), s.Gap(4)).Children(func() {
+				ui.Textf("剪贴板发现 %d 个新链接", ui.NewMemo(observe(a, func() int { return len(a.clipboard.pending) }))).
+					Style(s.FontSize(13), s.FontWeight(s.Bold))
+				preview := ui.NewMemo(observe(a, func() string {
+					if len(a.clipboard.pending) == 0 {
+						return ""
+					}
+					return download.DiagnosticURL(a.clipboard.pending[0])
+				}))
+				ui.Text(preview).Style(s.FontSize(12), s.SingleLine(true), s.TextColor(p.Muted)).Tooltip(preview)
+			})
+			ui.Button("添加剪贴板链接").OnClick(a.action(a.addClipboardLinks))
+			ui.Button("忽略").OnClick(a.action(a.ignoreClipboard))
 		})
-		ui.Button(c, "添加剪贴板链接").OnClick(a.addClipboardLinks)
-		ui.Button(c, "忽略").OnClick(a.ignoreClipboard)
 	})
 }

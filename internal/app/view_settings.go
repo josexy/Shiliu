@@ -1,7 +1,7 @@
 package app
 
 import (
-	"fmt"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"go-downloader/internal/appinfo"
@@ -10,45 +10,41 @@ import (
 )
 
 // settingsModal shows the preferences over the window.
-func (a *app) settingsModal(c *ui.Context) {
-	if !a.settingsOpen {
-		return
-	}
-	a.settingsWasOpen = true
+func (a *app) settingsModal() {
 	p := a.palette
-	width, height := c.Size()
-	panelWidth := min(640, max(420, width-80))
-	ui.Modal(c, &a.settingsOpen, func() {
-		ui.Column(c).Width(panelWidth).Gap(16).Children(func() {
-			ui.Row(c).AlignItems(ui.Center).Gap(8).Children(func() {
-				ui.Icon(c, icoSettings).FontSize(17).TextColor(p.Accent)
-				ui.Text(c, "设置").FontSize(20).Bold().Grow(1)
-				iconButton(c, p, "关闭设置", icoX, false, func() { a.settingsOpen = false })
+	size := ui.Current().Size()
+	a.dialog(&a.settingsOpen, a.closeSettings, func() {
+		ui.Column().Style(s.Width(func() float32 { return min(640, max(420, size.Get().Width-80)) }), s.Gap(16)).Children(func() {
+			ui.Row().Style(s.Align(s.Center), s.Gap(8)).Children(func() {
+				ui.Icon(icoSettings).Style(s.FontSize(17), s.TextColor(p.Accent))
+				ui.Text("设置").Style(s.FontSize(20), s.FontWeight(s.Bold), s.Grow(1))
+				a.iconButton(p, "关闭设置", icoX, false, a.closeSettings)
 			})
-			ui.Tabs(c, &a.settingsTab, "常规", "代理", "外观", "关于").Label("设置分类")
-			ui.Box(c).Height(a.settingsContentHeight(height)).FillWidth().Children(func() {
-				ui.Scroll(c).Fill().Gap(10).Children(func() {
-					switch a.settingsTab {
-					case 1:
-						a.settingsProxy(c)
-					case 2:
-						a.settingsAppearance(c)
-					case 3:
-						a.settingsAbout(c)
-					default:
-						a.settingsGeneral(c)
-					}
+			ui.Tabs(bind(a, &a.settingsTab), "常规", "代理", "外观", "关于").Label("设置分类")
+			ui.Box().Style(s.Height(observe(a, func() float32 { return a.settingsContentHeight(size.Get().Height) })),
+				s.Width(s.Fill)).Children(func() {
+				branch(field(a, &a.settingsTab), func() {
+					ui.ScrollView().Style(s.Width(s.Fill), s.Height(s.Fill), s.Gap(10)).Children(func() {
+						switch a.settingsTab {
+						case 1:
+							a.settingsProxy()
+						case 2:
+							a.settingsAppearance()
+						case 3:
+							a.settingsAbout()
+						default:
+							a.settingsGeneral()
+						}
+					})
 				})
 			})
-			ui.Divider(c).Background(p.Divider)
-			ui.Row(c).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, "更改会自动保存").FontSize(12).TextColor(p.Muted).Grow(1)
-				if ui.PrimaryButton(c, "完成").Padding(7, 22).AutoFocus().Clicked() {
-					a.settingsOpen = false
-				}
+			ui.Divider().Style(s.Background(p.Divider))
+			ui.Row().Style(s.Align(s.Center)).Children(func() {
+				ui.Text("更改会自动保存").Style(s.FontSize(12), s.TextColor(p.Muted), s.Grow(1))
+				ui.PrimaryButton("完成").Style(s.Padding(7, 22)).AutoFocus().OnClick(a.action(a.closeSettings))
 			})
 		})
-	}).Background(p.Card).Radius(14).Border(1, p.Border)
+	})
 }
 
 // settingsContentHeight fits the dialog to the tab's content, so a short page
@@ -70,47 +66,28 @@ func (a *app) settingsContentHeight(windowHeight float32) float32 {
 	}
 }
 
-// afterSettingsClosed saves what the dialog edited.
-func (a *app) afterSettingsClosed() {
-	if a.store == nil {
-		return
-	}
-	a.s.Proxy.Password = a.proxyDraft.Password
-	if a.passwordDirty && a.deps.secrets != nil {
-		a.passwordDirty = false
-		password := a.proxyDraft.Password
-		a.deps.async(func() {
-			if err := a.store.SaveProxyPassword(password); err != nil {
-				a.dispatch(func() { a.toast(err.Error()) })
-			}
-		})
-	}
-	a.saveSettings()
-}
-
 // settingsSection is an icon and caption in the settings dialog.
-func (a *app) settingsSection(c *ui.Context, icon *ui.SVG, title string) {
+func (a *app) settingsSection(icon *ui.SVG, title string) {
 	p := a.palette
-	ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
-		ui.Icon(c, icon).FontSize(14).TextColor(p.Accent)
-		ui.Text(c, title).FontSize(13).FontWeight(600).TextColor(p.Text)
+	ui.Row().Style(s.Gap(6), s.Align(s.Center)).Children(func() {
+		ui.Icon(icon).Style(s.FontSize(14), s.TextColor(p.Accent))
+		ui.Text(title).Style(s.FontSize(13), s.FontWeight(600), s.TextColor(p.Text))
 	})
 }
 
 // settingsRow is a labelled setting with its control at the end of the row.
-func (a *app) settingsRow(c *ui.Context, icon *ui.SVG, label, tip string, control func()) {
+func (a *app) settingsRow(icon *ui.SVG, label, tip string, control func()) {
 	p := a.palette
-	row := ui.Row(c).Height(64).Padding(10, 12).Gap(12).AlignItems(ui.Center).
-		Background(p.Canvas).Radius(8)
+	row := ui.Row().Style(s.Height(64), s.Padding(10, 12), s.Gap(12), s.Align(s.Center), s.Background(p.Canvas), s.Radius(8))
 	if tip != "" {
 		row.Tooltip(tip)
 	}
 	row.Children(func() {
-		ui.Icon(c, icon).FontSize(16).TextColor(p.Muted)
-		ui.Column(c).Grow(1).Gap(4).Children(func() {
-			ui.Text(c, label).FontSize(14)
+		ui.Icon(icon).Style(s.FontSize(16), s.TextColor(p.Muted))
+		ui.Column().Style(s.Grow(1), s.Gap(4)).Children(func() {
+			ui.Text(label).Style(s.FontSize(14))
 			if tip != "" {
-				ui.Text(c, tip).FontSize(12).TextColor(p.Muted).SingleLine()
+				ui.Text(tip).Style(s.FontSize(12), s.TextColor(p.Muted), s.SingleLine(true))
 			}
 		})
 		control()
@@ -118,139 +95,134 @@ func (a *app) settingsRow(c *ui.Context, icon *ui.SVG, label, tip string, contro
 }
 
 // settingsGeneral is the Downloads tab.
-func (a *app) settingsGeneral(c *ui.Context) {
+func (a *app) settingsGeneral() {
 	p := a.palette
-	a.settingsSection(c, icoDownload, "下载")
-	ui.Button(c, "分类目录规则…").OnClick(a.openRules)
+	a.settingsSection(icoDownload, "下载")
+	ui.Button("分类目录规则…").OnClick(a.action(a.openRules))
 
-	folder := ui.Row(c).Height(72).Padding(10, 12).Gap(12).AlignItems(ui.Center).
-		Background(p.Canvas).Radius(8).
+	folder := ui.Row().Style(s.Height(72), s.Padding(10, 12), s.Gap(12), s.Align(s.Center), s.Background(p.Canvas), s.Radius(8)).
 		Tooltip("新添加的下载会保存到这里；正在下载的项目不受影响。")
 	folder.Children(func() {
-		ui.Icon(c, icoFolder).FontSize(15).TextColor(p.Muted)
-		ui.Column(c).Grow(1).Gap(4).Children(func() {
-			ui.Text(c, "保存位置").FontSize(14)
-			ui.Text(c, a.s.DownloadDir).FontSize(12).TextColor(p.Muted).
-				SingleLine().Tooltip(a.s.DownloadDir)
+		ui.Icon(icoFolder).Style(s.FontSize(15), s.TextColor(p.Muted))
+		ui.Column().Style(s.Grow(1), s.Gap(4)).Children(func() {
+			ui.Text("保存位置").Style(s.FontSize(14))
+			ui.Text(field(a, &a.s.DownloadDir)).Style(s.FontSize(12), s.TextColor(p.Muted), s.SingleLine(true)).
+				Tooltip(field(a, &a.s.DownloadDir))
 		})
-		iconButton(c, p, "选择文件夹", icoFolderPlus, false, func() { a.chooseFolder() })
-		iconButton(c, p, "打开文件夹", icoFolderOpen, false, func() { a.revealDownloadDir() })
+		a.iconButton(p, "选择文件夹", icoFolderPlus, false, func() { a.chooseFolder() })
+		a.iconButton(p, "打开文件夹", icoFolderOpen, false, func() { a.revealDownloadDir() })
 	})
 
-	a.settingsRow(c, icoZap, "同时下载数", "同时进行的下载任务数量。", func() {
-		if ui.Select(c, &a.maxLabel, maxConcurrencyLabels).Width(96).
-			Label("同时下载数").Changed() {
-			a.setMaxConcurrent(mustAtoi(a.maxLabel, a.s.MaxConcurrent))
-		}
+	a.settingsRow(icoZap, "同时下载数", "同时进行的下载任务数量。", func() {
+		ui.Select(bind(a, &a.maxLabel, func() { a.setMaxConcurrent(mustAtoi(a.maxLabel, a.s.MaxConcurrent)) }), maxConcurrencyLabels).Style(s.Width(96)).
+			Label("同时下载数")
 	})
-	a.connectionSettings(c)
-	a.settingsRow(c, icoBell, "下载完成后通知", "应用在后台时用系统通知提醒。", func() {
-		if ui.Switch(c, &a.s.NotifyOnComplete).Label("下载完成后通知").Changed() {
-			a.saveSettings()
-		}
+	a.connectionSettings()
+	a.settingsRow(icoBell, "下载完成后通知", "应用在后台时用系统通知提醒。", func() {
+		ui.Switch(bind(a, &a.s.NotifyOnComplete, a.saveSettings), "").Label("下载完成后通知")
 	})
-	a.settingsRow(c, icoZap, "全局限速", "所有任务共享；0 表示不限速。", func() {
-		ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
-			c.Key("global-rate-limit")
-			ui.NumberInput(c, &a.rateKiB, 0, 1048576, 1).Width(180).
-				Label("全局限速 KB/s").OnChange(a.setRateLimit)
-			ui.Text(c, "KB/s").FontSize(12).TextColor(p.Muted).Shrink(0)
+	a.settingsRow(icoZap, "全局限速", "所有任务共享；0 表示不限速。", func() {
+		ui.Row().Style(s.Gap(6), s.Align(s.Center)).Children(func() {
+			ui.NumberInput(bind(a, &a.rateKiB, a.setRateLimit), 0, 1048576, 1).Key("global-rate-limit").Style(s.Width(180)).
+				Label("全局限速 KB/s")
+			ui.Text("KB/s").Style(s.FontSize(12), s.TextColor(p.Muted), s.NoShrink(true))
 		})
 	})
-	a.settingsRow(c, icoPlay, "添加后自动开始",
+	a.settingsRow(icoPlay, "添加后自动开始",
 		"关闭后，新下载会以暂停状态加入，点击继续或全部继续才会开始。", func() {
-			if ui.Switch(c, &a.s.AutoStart).Label("添加后自动开始").Changed() {
+			ui.Switch(bind(a, &a.s.AutoStart, func() {
 				a.engine.SetAutoStart(a.s.AutoStart)
 				a.saveSettings()
-			}
+			}), "").Label("添加后自动开始")
 		})
-	reason := a.tray.reason
-	if reason == "" && a.tray.handle == nil {
-		reason = "托盘服务不可用，关闭窗口将正常退出"
-	}
-	tip := reason
-	if tip == "" {
-		tip = "隐藏到托盘后继续下载；请从托盘菜单退出应用。"
-	}
-	a.settingsRow(c, icoMonitor, "关闭窗口后继续下载", tip, func() {
-		c.Key("close-to-tray")
-		ui.Switch(c, &a.s.CloseToTray).Label("关闭到托盘开关").Disabled(reason != "").OnChange(a.saveSettings)
+	ui.DynamicOn(observe(a, func() string {
+		if a.tray.reason == "" && a.tray.handle == nil {
+			return "托盘服务不可用，关闭窗口将正常退出"
+		}
+		return a.tray.reason
+	}), func(reason string) {
+		tip := reason
+		if tip == "" {
+			tip = "隐藏到托盘后继续下载；请从托盘菜单退出应用。"
+		}
+		a.settingsRow(icoMonitor, "关闭窗口后继续下载", tip, func() {
+			ui.Switch(bind(a, &a.s.CloseToTray, a.saveSettings), "").Key("close-to-tray").Label("关闭到托盘开关").Disabled(reason != "")
+		})
 	})
-	a.settingsRow(c, icoLink, "剪贴板链接提示", "仅识别开启后的新复制；确认后才添加，不保存剪贴板历史。", func() {
-		c.Key("clipboard-prompts")
-		ui.Switch(c, &a.s.ClipboardPrompts).Label("剪贴板链接提示开关").OnChange(func() { a.setClipboardPrompts(a.s.ClipboardPrompts) })
+	a.settingsRow(icoLink, "剪贴板链接提示", "仅识别开启后的新复制；确认后才添加，不保存剪贴板历史。", func() {
+		ui.Switch(bind(a, &a.s.ClipboardPrompts, func() { a.setClipboardPrompts(a.s.ClipboardPrompts) }), "").
+			Key("clipboard-prompts").Label("剪贴板链接提示开关")
 	})
 
-	if a.proxyErr != "" {
-		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-			ui.Icon(c, icoAlert).FontSize(13).TextColor(p.Danger)
-			ui.Text(c, "代理配置有误："+a.proxyErr).FontSize(12).TextColor(p.Danger)
+	ui.Show(observe(a, func() bool { return a.proxyErr != "" }), func() {
+		ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
+			ui.Icon(icoAlert).Style(s.FontSize(13), s.TextColor(p.Danger))
+			ui.Text(observe(a, func() string { return "代理配置有误：" + a.proxyErr })).Style(s.FontSize(12), s.TextColor(p.Danger))
 		})
-	}
+	})
 }
 
 // settingsProxy is the Proxy tab.
-func (a *app) settingsProxy(c *ui.Context) {
+func (a *app) settingsProxy() {
 	p := a.palette
-	a.settingsSection(c, icoShield, "网络代理")
-	a.segmented(c, proxyModeLabels, nil, a.proxyModeIdx, true,
+	a.settingsSection(icoShield, "网络代理")
+	a.segmented(proxyModeLabels, nil, &a.proxyModeIdx, true,
 		func(i int) { a.setProxyMode(i) })
 
-	switch proxyModes[a.proxyModeIdx] {
-	case proxy.ModeSystem:
-		a.systemProxyBox(c)
-	case proxy.ModeManual:
-		a.manualProxyForm(c)
-	}
+	branch(field(a, &a.proxyModeIdx), func() {
+		switch proxyModes[a.proxyModeIdx] {
+		case proxy.ModeSystem:
+			ui.Dynamic(func() { a.edits.Get(); a.systemProxyBox() })
+		case proxy.ModeManual:
+			a.manualProxyForm()
+		}
+	})
 
-	a.settingsSection(c, icoZap, "连接测试")
-	ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
-		if a.proxyTest.running {
-			ui.Spinner(c)
-			ui.Text(c, "测试中…").FontSize(13).TextColor(p.Muted)
-			return
-		}
-		if ui.Button(c, "测试连接").FontSize(13).
-			Tooltip("对之后开始的连接生效，正在下载的项目不受影响。").Clicked() {
-			a.runProxyTest()
-		}
-		if a.proxyTest.result != "" {
-			color := p.Danger
-			if a.proxyTest.ok {
-				color = p.Success
+	a.settingsSection(icoZap, "连接测试")
+	branch(field(a, &a.proxyTest), func() {
+		ui.Row().Style(s.Gap(10), s.Align(s.Center)).Children(func() {
+			if a.proxyTest.running {
+				ui.Spinner()
+				ui.Text("测试中…").Style(s.FontSize(13), s.TextColor(p.Muted))
+				return
 			}
-			ui.Text(c, a.proxyTest.result).FontSize(13).TextColor(color).
-				SingleLine().Tooltip(a.proxyTest.result)
-		}
+			ui.Button("测试连接").Style(s.FontSize(13)).
+				Tooltip("对之后开始的连接生效，正在下载的项目不受影响。").OnClick(a.action(a.runProxyTest))
+			if a.proxyTest.result != "" {
+				color := p.Danger
+				if a.proxyTest.ok {
+					color = p.Success
+				}
+				ui.Text(a.proxyTest.result).Style(s.FontSize(13), s.TextColor(color), s.SingleLine(true)).Tooltip(a.proxyTest.result)
+			}
+		})
 	})
 }
 
 // systemProxyBox shows the system proxy MyGo found.
-func (a *app) systemProxyBox(c *ui.Context) {
+func (a *app) systemProxyBox() {
 	p := a.palette
-	box := ui.Column(c).Padding(14).Gap(8).Radius(8).
-		Background(p.Canvas).Border(1, p.Border).
+	box := ui.Column().Style(s.Padding(14), s.Gap(8), s.Radius(8), s.Background(p.Canvas), s.BorderWidth(1), s.BorderColor(p.Border)).
 		Tooltip("也会读取 HTTP_PROXY / HTTPS_PROXY / ALL_PROXY / NO_PROXY 环境变量。")
 	box.Children(func() {
-		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-			ui.Icon(c, icoGlobe).FontSize(14).TextColor(p.Accent)
-			ui.Column(c).Grow(1).Gap(1).Children(func() {
+		ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
+			ui.Icon(icoGlobe).Style(s.FontSize(14), s.TextColor(p.Accent))
+			ui.Column().Style(s.Grow(1), s.Gap(1)).Children(func() {
 				summary := a.systemProxySummary()
-				ui.Text(c, summary).FontSize(14).SingleLine().Tooltip(summary)
-				ui.Text(c, a.systemSourceLine()).FontSize(12).TextColor(p.Muted).
-					SingleLine().Tooltip(a.systemSourceLine())
+				ui.Text(summary).Style(s.FontSize(14), s.SingleLine(true)).Tooltip(summary)
+				ui.Text(a.systemSourceLine()).Style(s.FontSize(12), s.TextColor(p.Muted), s.SingleLine(true)).Tooltip(a.systemSourceLine())
 			})
 			if a.systemRefreshing {
-				ui.Spinner(c).Label("正在读取系统代理")
+				ui.Spinner().Label("正在读取系统代理")
 			} else {
-				iconButton(c, p, "重新检测系统代理", icoRefresh, false, func() { a.refreshSystemAsync() })
+				a.iconButton(p, "重新检测系统代理", icoRefresh, false, func() { a.refreshSystemAsync() })
 			}
 		})
 		if a.system != nil && a.system.Note != "" {
-			ui.Text(c, a.system.Note).FontSize(12).TextColor(p.Warning)
+			ui.Text(a.system.Note).Style(s.FontSize(12), s.TextColor(p.Warning))
 		}
 		if a.systemErr != "" {
-			ui.Text(c, "读取系统代理失败："+a.systemErr).FontSize(12).TextColor(p.Danger)
+			ui.Text("读取系统代理失败："+a.systemErr).Style(s.FontSize(12), s.TextColor(p.Danger))
 		}
 	})
 }
@@ -271,111 +243,104 @@ func (a *app) systemSourceLine() string {
 }
 
 // manualProxyForm edits a custom proxy.
-func (a *app) manualProxyForm(c *ui.Context) {
-	ui.Field(c, "代理类型", func() {
-		if ui.Select(c, &a.proxyKindLabel, proxyKindLabels).Width(180).Changed() {
-			a.setProxyKind(a.proxyKindLabel)
-		}
+func (a *app) manualProxyForm() {
+	ui.Field("代理类型", func() {
+		ui.Select(bind(a, &a.proxyKindLabel, func() { a.setProxyKind(a.proxyKindLabel) }), proxyKindLabels).Style(s.Width(180))
 	})
 
-	ui.Row(c).Gap(12).AlignItems(ui.Start).Children(func() {
-		ui.Field(c, "主机", func() {
-			if ui.TextInput(c, &a.proxyDraft.Host).Placeholder("127.0.0.1").Changed() {
-				a.commitProxy()
-			}
-		}).Grow(1).Error(a.proxyConfigError())
-		ui.Column(c).Width(200).Children(func() {
-			ui.Field(c, "端口", func() {
-				if ui.NumberInput(c, &a.proxyPort, 1, 65535, 1).Changed() {
-					a.commitProxy()
-				}
+	ui.Row().Style(s.Gap(12), s.Align(s.Start)).Children(func() {
+		ui.Field("主机", func() {
+			ui.TextInput(bind(a, &a.proxyDraft.Host, a.commitProxy)).Placeholder("127.0.0.1")
+		}).Style(s.Grow(1)).Error(observe(a, a.proxyConfigError))
+		ui.Column().Style(s.Width(200)).Children(func() {
+			ui.Field("端口", func() {
+				ui.NumberInput(bind(a, &a.proxyPort, a.commitProxy), 1, 65535, 1)
 			})
 		})
 	})
 
-	ui.Row(c).Gap(12).Children(func() {
-		ui.Field(c, "用户名（可选）", func() {
-			if ui.TextInput(c, &a.proxyDraft.Username).Changed() {
-				a.commitProxy()
-			}
-		}).Grow(1)
-		ui.Field(c, "密码（可选）", func() {
-			if ui.TextInput(c, &a.proxyDraft.Password).Password().Changed() {
-				a.commitProxy()
-			}
-		}).Grow(1).Tooltip("密码保存在系统凭据库中，关闭设置时写入。")
+	ui.Row().Style(s.Gap(12)).Children(func() {
+		ui.Field("用户名（可选）", func() {
+			ui.TextInput(bind(a, &a.proxyDraft.Username, a.commitProxy))
+		}).Style(s.Grow(1))
+		ui.Field("密码（可选）", func() {
+			ui.TextInput(bind(a, &a.proxyDraft.Password, a.commitProxy)).Password(true)
+		}).Style(s.Grow(1)).Tooltip("密码保存在系统凭据库中，关闭设置时写入。")
 	})
 
-	ui.Field(c, "跳过代理的地址", func() {
-		if ui.TextInput(c, &a.proxyDraft.Bypass).
-			Placeholder("localhost, *.local, 10.0.0.0/8").Changed() {
-			a.commitProxy()
-		}
+	ui.Field("跳过代理的地址", func() {
+		ui.TextInput(bind(a, &a.proxyDraft.Bypass, a.commitProxy)).
+			Placeholder("localhost, *.local, 10.0.0.0/8")
 	}).Tooltip("用逗号或分号分隔；支持 <local>、*.example.com 和 CIDR。")
 }
 
 // settingsAppearance is the Appearance tab.
-func (a *app) settingsAppearance(c *ui.Context) {
-	a.settingsRow(c, icoSun, "主题", "浅色、深色，或跟随系统。", func() {
-		a.segmented(c, settings.ThemeLabels,
+func (a *app) settingsAppearance() {
+	a.settingsRow(icoSun, "主题", "浅色、深色，或跟随系统。", func() {
+		a.segmented(settings.ThemeLabels,
 			nil,
-			settings.ThemeIndex(a.s.Theme), false,
+			&a.themeIdx, false,
 			func(i int) { a.setTheme(settings.ThemeValues[i]) })
 	})
-	a.settingsRow(c, icoList, "下载列表", "列表适合看进度，卡片适合浏览文件。", func() {
-		a.segmented(c, viewLabels, nil, a.viewIdx, false,
+	a.settingsRow(icoList, "下载列表", "列表适合看进度，卡片适合浏览文件。", func() {
+		a.segmented(viewLabels, nil, &a.viewIdx, false,
 			func(i int) { a.setView(viewValues[i]) })
 	})
 }
 
 // settingsAbout is the About tab.
-func (a *app) settingsAbout(c *ui.Context) {
+func (a *app) settingsAbout() {
 	p := a.palette
-	ui.Row(c).Gap(12).AlignItems(ui.Center).Children(func() {
-		appLogo(c, 52)
-		ui.Column(c).Gap(2).Grow(1).Children(func() {
-			ui.Text(c, appinfo.Name+" · "+appinfo.Product).FontSize(17).Bold()
-			ui.Text(c, "版本 "+a.deps.version).FontSize(13).TextColor(p.Muted)
+	ui.Row().Style(s.Gap(12), s.Align(s.Center)).Children(func() {
+		appLogo(52)
+		ui.Column().Style(s.Gap(2), s.Grow(1)).Children(func() {
+			ui.Text(appinfo.Name+" · "+appinfo.Product).Style(s.FontSize(17), s.FontWeight(s.Bold))
+			ui.Text("版本 "+a.deps.version).Style(s.FontSize(13), s.TextColor(p.Muted))
 		})
-		ui.Button(c, "检查更新").Disabled(a.deps.checkForUpdates == nil).OnClick(func() {
+		ui.Button("检查更新").Disabled(a.deps.checkForUpdates == nil).OnClick(a.action(func() {
 			if a.deps.checkForUpdates != nil {
 				a.deps.checkForUpdates()
 			}
-		})
+		}))
 	})
 
-	ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-		ui.Icon(c, icoInfo).FontSize(13).TextColor(p.Muted)
-		ui.Text(c, "基于 MyGo 原生 UI").FontSize(13).TextColor(p.Muted).Grow(1)
-		ui.Link(c, "MyGo", "https://github.com/egoist/mygo")
+	ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
+		ui.Icon(icoInfo).Style(s.FontSize(13), s.TextColor(p.Muted))
+		ui.Text("基于 MyGo 原生 UI").Style(s.FontSize(13), s.TextColor(p.Muted), s.Grow(1))
+		ui.Link("MyGo", "https://github.com/egoist/mygo")
 	})
 
-	data := ui.Row(c).Gap(8).AlignItems(ui.Center).
+	data := ui.Row().Style(s.Gap(8), s.Align(s.Center)).
 		Tooltip("settings.json 保存设置，tasks.json 保存下载记录；代理密码在系统凭据库中。")
 	data.Children(func() {
-		ui.Icon(c, icoFolder).FontSize(14).TextColor(p.Muted)
-		ui.Text(c, a.deps.dataDir).FontSize(12).TextColor(p.Muted).
-			SingleLine().Grow(1).Tooltip(a.deps.dataDir)
-		iconButton(c, p, "打开数据目录", icoFolderOpen, false, func() { a.openDataDir() })
-		iconButton(c, p, "复制数据目录", icoCopy, false, func() {
+		ui.Icon(icoFolder).Style(s.FontSize(14), s.TextColor(p.Muted))
+		ui.Text(a.deps.dataDir).Style(s.FontSize(12), s.TextColor(p.Muted), s.SingleLine(true), s.Grow(1)).Tooltip(a.deps.dataDir)
+		a.iconButton(p, "打开数据目录", icoFolderOpen, false, func() { a.openDataDir() })
+		a.iconButton(p, "复制数据目录", icoCopy, false, func() {
 			a.suppressClipboardCopy(a.deps.dataDir)
-			c.WriteClipboard(a.deps.dataDir)
+			ui.Current().Clipboard().SetText(a.deps.dataDir)
 			a.toast("已复制数据目录")
 		})
 	})
-	ui.Divider(c).Background(p.Divider)
-	ui.Text(c, "本次运行诊断：仅保留有限的脱敏事件，不含请求头、响应体或剪贴板原文。").FontSize(12).TextColor(p.Muted)
-	count, dropped := a.diagnostics.Stats()
-	ui.Text(c, fmt.Sprintf("已记录 %d 条 · 已省略 %d 条", count, dropped)).FontSize(12).TextColor(p.Muted)
-	ui.Row(c).Gap(8).Children(func() {
-		ui.Button(c, "导出诊断日志").Disabled(a.diagnosticExport.busy).OnClick(a.exportDiagnostics)
-		if a.diagnosticExport.busy {
-			ui.Button(c, "取消日志导出").OnClick(a.cancelDiagnosticExport)
-		}
+	ui.Divider().Style(s.Background(p.Divider))
+	ui.Text("本次运行诊断：仅保留有限的脱敏事件，不含请求头、响应体或剪贴板原文。").Style(s.FontSize(12), s.TextColor(p.Muted))
+	ui.Dynamic(func() {
+		a.edits.Get()
+		a.transfers.Get()
+		count, dropped := a.diagnostics.Stats()
+		ui.Textf("已记录 %d 条 · 已省略 %d 条", count, dropped).Style(s.FontSize(12), s.TextColor(p.Muted))
 	})
-	if a.diagnosticExport.message != "" {
-		ui.Text(c, a.diagnosticExport.message).FontSize(12).TextColor(p.Muted)
-	}
+	branch(field(a, &a.diagnosticExport.busy), func() {
+		ui.Row().Style(s.Gap(8)).Children(func() {
+			ui.Button("导出诊断日志").Disabled(a.diagnosticExport.busy).OnClick(a.action(a.exportDiagnostics))
+			if a.diagnosticExport.busy {
+				ui.Button("取消日志导出").OnClick(a.action(a.cancelDiagnosticExport))
+			}
+		})
+	})
+	ui.Show(observe(a, func() bool { return a.diagnosticExport.message != "" }), func() {
+		ui.Text(field(a, &a.diagnosticExport.message)).Style(s.FontSize(12), s.TextColor(p.Muted))
+	})
 }
 
 // openDataDir opens the app's data directory.

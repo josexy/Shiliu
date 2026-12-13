@@ -2,17 +2,18 @@ package app
 
 import (
 	"context"
+
 	"go-downloader/internal/download"
 )
 
 type sourceState struct {
-	open, wasOpen, busy, saved bool
-	generation                 uint64
-	id, url, headers, err      string
-	draft                      *download.SourceDraft
-	preview                    download.SourcePreview
-	ctx                        context.Context
-	cancel                     context.CancelFunc
+	open, busy, saved     bool
+	generation            uint64
+	id, url, headers, err string
+	draft                 *download.SourceDraft
+	preview               download.SourcePreview
+	ctx                   context.Context
+	cancel                context.CancelFunc
 }
 
 func sourceEditable(it download.Item) bool {

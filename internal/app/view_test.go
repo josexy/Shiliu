@@ -508,15 +508,30 @@ func seedItem(id, name string, state download.State) download.Item {
 	return it
 }
 
-func testerFor(a *app) *ui.Tester {
-	tt := ui.NewTester(a.view, 1240, 820)
+func testerFor(t *testing.T, a *app) *ui.Tester {
+	tt := ui.NewTester(func() {
+		a.view()
+		// As in the native window, notifications from the engine are posted
+		// to the UI thread and become visible at the next frame.
+		a.engine.SetOnChange(a.engineChanged(ui.Current().Post))
+	}, 1240, 820)
 	tt.SetLocale("zh-Hans")
+	t.Cleanup(func() {
+		for name, problems := range map[string][]string{
+			"untracked reads": tt.Untracked(), "invalid writes": tt.OwnedWrites(),
+			"static effects": tt.StaticEffects(), "disposed memos": tt.DisposedMemos(),
+		} {
+			if len(problems) > 0 {
+				t.Errorf("MyGo %s: %v", name, problems)
+			}
+		}
+	})
 	return tt
 }
 
 func TestEmptyState(t *testing.T) {
 	a := newTestApp(t, &fakeEngine{})
-	tt := testerFor(a)
+	tt := testerFor(t, a)
 	if !tt.HasText("还没有下载") {
 		t.Errorf("texts = %q", tt.Texts())
 	}
@@ -537,11 +552,10 @@ func TestMissingFileRefreshesAndDownloadsAgain(t *testing.T) {
 	defer srv.Close()
 	engine := download.New(download.Options{Dir: a.s.DownloadDir})
 	engine.Restore([]download.Record{{ID: "refresh", URL: srv.URL + "/refreshed.bin", Path: path, State: download.StateCompleted}})
-	engine.SetOnChange(a.onEngineChange)
 	a.engine = engine
 	a.startSaver()
 	t.Cleanup(a.shutdown)
-	tt := testerFor(a)
+	tt := testerFor(t, a)
 	if tt.HasText("文件缺失") {
 		t.Fatal("an existing file is marked missing")
 	}
@@ -585,7 +599,7 @@ func TestMissingFileRefreshesAndDownloadsAgain(t *testing.T) {
 func TestAddDownload(t *testing.T) {
 	engine := &fakeEngine{}
 	a := newTestApp(t, engine)
-	tt := testerFor(a)
+	tt := testerFor(t, a)
 	if err := tt.Click("下载链接输入"); err != nil {
 		t.Fatal(err)
 	}
@@ -610,7 +624,7 @@ func TestAddWithAutoStartOff(t *testing.T) {
 	engine := &fakeEngine{}
 	a := newTestApp(t, engine)
 	a.setAutoStart(false)
-	tt := testerFor(a)
+	tt := testerFor(t, a)
 	if err := tt.Click("下载链接输入"); err != nil {
 		t.Fatal(err)
 	}
@@ -644,9 +658,9 @@ func TestAddWithAutoStartOff(t *testing.T) {
 		t.Errorf("the active filter shows a paused download: %q", tt.Texts())
 	}
 
-	a.filter = filterAll
-	a.selection.Clear()
-	tt.Frame()
+	if err := tt.Click("清除筛选"); err != nil {
+		t.Fatal(err)
+	}
 	if err := tt.Click("继续 queued.zip"); err != nil {
 		t.Fatal(err)
 	}
@@ -658,7 +672,7 @@ func TestAddWithAutoStartOff(t *testing.T) {
 func TestAddInvalidLink(t *testing.T) {
 	engine := &fakeEngine{}
 	a := newTestApp(t, engine)
-	tt := testerFor(a)
+	tt := testerFor(t, a)
 	if err := tt.Click("下载链接输入"); err != nil {
 		t.Fatal(err)
 	}
@@ -679,7 +693,7 @@ func TestPauseAndResume(t *testing.T) {
 	a := newTestApp(t, engine)
 	item := seedItem("id1", "a.zip", download.StateDownloading)
 	engine.items = []download.Item{item}
-	tt := testerFor(a)
+	tt := testerFor(t, a)
 	if err := tt.Click("暂停 a.zip"); err != nil {
 		t.Fatal(err)
 	}
@@ -697,11 +711,190 @@ func TestPauseAndResume(t *testing.T) {
 	}
 }
 
+func TestProgressRefreshKeepsDraftAndSelection(t *testing.T) {
+	for _, mode := range []settings.ViewMode{settings.ViewList, settings.ViewCards} {
+		t.Run(string(mode), func(t *testing.T) {
+			f := &fakeEngine{items: []download.Item{seedItem("one", "one.zip", download.StateDownloading), seedItem("two", "two.zip", download.StatePaused)}}
+			a := newTestApp(t, f)
+			a.setView(mode)
+			tt := testerFor(t, a)
+			if err := tt.Click("one.zip"); err != nil {
+				t.Fatal(err)
+			}
+			if !a.selection.Has("one") {
+				t.Fatal("item not selected")
+			}
+			if err := tt.Click("下载链接输入"); err != nil {
+				t.Fatal(err)
+			}
+			tt.Type("https://example.com/file")
+			done := make(chan struct{})
+			go func() {
+				defer close(done)
+				for _, percent := range []int64{30, 50, 75} {
+					f.mu.Lock()
+					f.items[0].Done = f.items[0].Total * percent / 100
+					f.mu.Unlock()
+					f.onChange()
+				}
+			}()
+			<-done
+			tt.Frame()
+			if !tt.HasText("75%") || !tt.HasText("当前下载总进度 75%") || !tt.HasText("已选 1 项") || !tt.Focused("下载链接输入") {
+				t.Fatalf("progress, selection or focus lost: %v", tt.Texts())
+			}
+			tt.Type(".zip")
+			if a.input != "https://example.com/file.zip" {
+				t.Fatalf("draft = %q", a.input)
+			}
+			f.items[0].State = download.StateCompleted
+			f.items[0].Done = f.items[0].Total
+			f.onChange()
+			tt.Frame()
+			if !tt.HasText("打开 one.zip") || tt.HasText("暂停 one.zip") || !a.selection.Has("one") {
+				t.Fatal("stale row or selection")
+			}
+			tt.Key(ui.Cmd, ui.KeyEnter)
+			tt.Frame()
+			if len(f.items) != 3 || a.input != "" {
+				t.Fatalf("submit created %d items, draft %q", len(f.items)-2, a.input)
+			}
+		})
+	}
+}
+
+func TestProgressWhilePressingTaskAction(t *testing.T) {
+	for _, mode := range []settings.ViewMode{settings.ViewList, settings.ViewCards} {
+		t.Run(string(mode), func(t *testing.T) {
+			f := &fakeEngine{items: []download.Item{seedItem("id", "busy.zip", download.StateDownloading)}}
+			a := newTestApp(t, f)
+			a.setView(mode)
+			tt := testerFor(t, a)
+			r, ok := tt.Find("暂停 busy.zip")
+			if !ok {
+				t.Fatal("missing pause button")
+			}
+			at := ui.Point{X: r.X + r.W/2, Y: r.Y + r.H/2}
+			tt.Press(at, 0)
+			f.items[0].Done += 1 << 20
+			f.onChange()
+			tt.Frame()
+			tt.Release(at)
+			if !f.hasCall("Pause:id") {
+				t.Fatal("progress refresh interrupted click")
+			}
+		})
+	}
+}
+
+func TestSelectionTracksIDsAcrossReorder(t *testing.T) {
+	f := &fakeEngine{items: []download.Item{seedItem("a", "a.zip", download.StatePaused), seedItem("b", "b.zip", download.StatePaused)}}
+	a := newTestApp(t, f)
+	tt := testerFor(t, a)
+	if err := tt.Click("a.zip"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Key(ui.Cmd, ui.KeyA)
+	if !tt.HasText("已选 2 项") {
+		t.Fatalf("select all: %v", a.selectedIDs())
+	}
+	f.items[0], f.items[1] = f.items[1], f.items[0]
+	f.onChange()
+	tt.Frame()
+	if err := tt.Click("卡片"); err != nil {
+		t.Fatal(err)
+	}
+	if err := tt.Click("继续"); err != nil {
+		t.Fatal(err)
+	}
+	if !f.hasCall("Resume:a") || !f.hasCall("Resume:b") {
+		t.Fatalf("batch calls %v", f.calls)
+	}
+	tt.Key(ui.Cmd, ui.KeyF)
+	tt.Type("b.zip")
+	if !a.selection.Has("b") || a.selection.Has("a") || !tt.HasText("已选 1 项") {
+		t.Fatalf("filtered selection %v", a.selectedIDs())
+	}
+}
+
+func TestDetailsRefreshKeepsEditAndClosesWithEscape(t *testing.T) {
+	f := &fakeEngine{items: []download.Item{seedItem("a", "a.bin", download.StateDownloading)}}
+	a := newTestApp(t, f)
+	tt := testerFor(t, a)
+	if err := tt.Click("任务详情 a.bin"); err != nil {
+		t.Fatal(err)
+	}
+	if err := tt.Click("任务限速 KB/s"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Key(ui.Cmd, ui.KeyA)
+	tt.Type("12")
+	f.items[0].State = download.StatePaused
+	f.items[0].Speed = 0
+	f.onChange()
+	tt.Frame()
+	tt.Type("8")
+	if a.detailsRate != "128" || !tt.Focused("任务限速 KB/s") || !tt.HasText("继续 a.bin") {
+		t.Fatalf("edit lost or stale task: %q", a.detailsRate)
+	}
+	tt.Key(0, ui.KeyEscape)
+	if a.detailsOpen || f.hasCall("SetTaskRateLimit:") {
+		t.Fatal("escape must discard unsubmitted rate")
+	}
+}
+
+func TestCompletionCaptionFollowsClock(t *testing.T) {
+	f := &fakeEngine{items: []download.Item{seedItem("id", "done.zip", download.StateCompleted)}}
+	a := newTestApp(t, f)
+	now := testNow
+	a.deps.now = func() time.Time { return now }
+	tt := testerFor(t, a)
+	if !tt.HasText("完成于 5 分钟前") {
+		t.Fatal("missing completion time")
+	}
+	now = now.Add(time.Minute)
+	f.onChange()
+	tt.Frame()
+	if !tt.HasText("完成于 6 分钟前") {
+		t.Fatal("stale completion time on unchanged task")
+	}
+}
+
+func TestShortcutsAfterThemeChangeAndModalDismissal(t *testing.T) {
+	f := &fakeEngine{}
+	a := newTestApp(t, f)
+	tt := testerFor(t, a)
+	if err := tt.Click("下载链接输入"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Type("https://example.com/one.zip")
+	tt.SetDark(true)
+	tt.Key(ui.Cmd, ui.KeyComma)
+	if !tt.HasText("更改会自动保存") {
+		t.Fatal("settings shortcut lost after appearance change")
+	}
+	tt.Key(ui.Cmd, ui.KeyEnter)
+	if len(f.items) != 0 {
+		t.Fatal("modal let a shortcut submit the draft")
+	}
+	tt.Key(0, ui.KeyEscape)
+	tt.SetDark(false)
+	tt.Key(ui.Cmd, ui.KeyF)
+	tt.Type("query")
+	if a.query != "query" || a.input != "https://example.com/one.zip" {
+		t.Fatal("lost draft or search focus")
+	}
+	tt.Key(ui.Cmd, ui.KeyEnter)
+	if len(f.items) != 1 || len(f.calls) != 1 {
+		t.Fatalf("unexpected calls after remount: %v", f.calls)
+	}
+}
+
 func TestThemeSwitch(t *testing.T) {
 	a := newTestApp(t, &fakeEngine{})
 	var applied []settings.Theme
 	a.deps.applyTheme = func(theme settings.Theme) { applied = append(applied, theme) }
-	tt := testerFor(a)
+	tt := testerFor(t, a)
 	if err := tt.Click("深色"); err != nil {
 		t.Fatal(err)
 	}
@@ -720,7 +913,7 @@ func TestViewSwitch(t *testing.T) {
 	engine := &fakeEngine{}
 	a := newTestApp(t, engine)
 	engine.items = []download.Item{seedItem("id1", "a.zip", download.StateDownloading)}
-	tt := testerFor(a)
+	tt := testerFor(t, a)
 	if err := tt.Click("卡片"); err != nil {
 		t.Fatal(err)
 	}
@@ -740,7 +933,7 @@ func TestFilterSidebar(t *testing.T) {
 		seedItem("id2", "done.zip", download.StateCompleted),
 		seedItem("id3", "failed.zip", download.StateFailed),
 	}
-	tt := testerFor(a)
+	tt := testerFor(t, a)
 	if err := tt.Click("下载完成"); err != nil {
 		t.Fatal(err)
 	}
@@ -762,7 +955,7 @@ func TestSearch(t *testing.T) {
 		seedItem("id1", "alpha.zip", download.StateCompleted),
 		seedItem("id2", "beta.zip", download.StateCompleted),
 	}
-	tt := testerFor(a)
+	tt := testerFor(t, a)
 	if err := tt.Click("搜索下载"); err != nil {
 		t.Fatal(err)
 	}
@@ -780,10 +973,13 @@ func TestSortBySize(t *testing.T) {
 	large := seedItem("id2", "large.zip", download.StateCompleted)
 	large.Total, large.Done = 1024*1024*100, 1024*1024*100
 	engine.items = []download.Item{small, large}
-	tt := testerFor(a)
-	a.s.Sort = settings.SortSize
-	a.sortLabel = sortLabelFor(a.s.Sort)
-	tt.Frame()
+	tt := testerFor(t, a)
+	if err := tt.Click("排序"); err != nil {
+		t.Fatal(err)
+	}
+	if err := tt.Click(sortLabelFor(settings.SortSize)); err != nil {
+		t.Fatal(err)
+	}
 	if !a.sortedFirst("large.zip") {
 		t.Errorf("visible order = %+v", a.visible)
 	}
@@ -797,7 +993,7 @@ func (a *app) sortedFirst(name string) bool {
 // the search field, as MyGo 0.7's Focus fix promises.
 func TestSearchShortcutFocuses(t *testing.T) {
 	a := newTestApp(t, &fakeEngine{})
-	tt := testerFor(a)
+	tt := testerFor(t, a)
 	tt.Key(ui.Cmd, ui.KeyF)
 	tt.Type("alpha")
 	if a.query != "alpha" {
@@ -807,7 +1003,7 @@ func TestSearchShortcutFocuses(t *testing.T) {
 
 func TestOpenSettingsShortcut(t *testing.T) {
 	a := newTestApp(t, &fakeEngine{})
-	tt := testerFor(a)
+	tt := testerFor(t, a)
 	tt.Key(ui.Cmd, ui.KeyComma)
 	if !a.settingsOpen {
 		t.Fatal("the settings dialog did not open")
@@ -825,7 +1021,7 @@ func TestOpenSettingsShortcut(t *testing.T) {
 
 func TestSettingsProxyTab(t *testing.T) {
 	a := newTestApp(t, &fakeEngine{})
-	tt := testerFor(a)
+	tt := testerFor(t, a)
 	if err := tt.Click("设置"); err != nil {
 		t.Fatal(err)
 	}
@@ -874,7 +1070,7 @@ func TestConfirmRemove(t *testing.T) {
 	engine := &fakeEngine{}
 	a := newTestApp(t, engine)
 	engine.items = []download.Item{seedItem("id1", "a.zip", download.StateCompleted)}
-	tt := testerFor(a)
+	tt := testerFor(t, a)
 	if err := tt.Click("移除 a.zip"); err != nil {
 		t.Fatal(err)
 	}
@@ -896,7 +1092,7 @@ func TestDeleteFileCheckbox(t *testing.T) {
 	engine := &fakeEngine{}
 	a := newTestApp(t, engine)
 	engine.items = []download.Item{seedItem("id1", "a.zip", download.StateCompleted)}
-	tt := testerFor(a)
+	tt := testerFor(t, a)
 	if err := tt.Click("移除 a.zip"); err != nil {
 		t.Fatal(err)
 	}
@@ -916,7 +1112,7 @@ func TestContextMenuCopyLink(t *testing.T) {
 	a := newTestApp(t, engine)
 	item := seedItem("id1", "a.zip", download.StateCompleted)
 	engine.items = []download.Item{item}
-	tt := testerFor(a)
+	tt := testerFor(t, a)
 	if err := tt.RightClick("a.zip"); err != nil {
 		t.Fatal(err)
 	}
@@ -941,7 +1137,7 @@ func TestOpenCompleted(t *testing.T) {
 		opened = path
 		return nil
 	}
-	tt := testerFor(a)
+	tt := testerFor(t, a)
 	if err := tt.Click("打开 a.zip"); err != nil {
 		t.Fatal(err)
 	}
@@ -957,7 +1153,7 @@ func TestToolbarActions(t *testing.T) {
 		seedItem("id1", "a.zip", download.StateDownloading),
 		seedItem("id2", "b.zip", download.StatePaused),
 	}
-	tt := testerFor(a)
+	tt := testerFor(t, a)
 	if err := tt.Click("全部暂停"); err != nil {
 		t.Fatal(err)
 	}
@@ -999,7 +1195,7 @@ func (a *app) hasToast(message string) bool {
 
 func TestPasteAppendsClipboard(t *testing.T) {
 	a := newTestApp(t, &fakeEngine{})
-	tt := testerFor(a)
+	tt := testerFor(t, a)
 	tt.SetClipboard("https://example.com/b.zip")
 	if err := tt.Click("粘贴"); err != nil {
 		t.Fatal(err)
@@ -1016,7 +1212,7 @@ func TestClearCompleted(t *testing.T) {
 		seedItem("id1", "done.zip", download.StateCompleted),
 		seedItem("id2", "run.zip", download.StateDownloading),
 	}
-	tt := testerFor(a)
+	tt := testerFor(t, a)
 	if err := tt.Click("清除完成"); err != nil {
 		t.Fatal(err)
 	}
@@ -1048,7 +1244,7 @@ func TestProxyPasswordSavedOnClose(t *testing.T) {
 	a.setProxyMode(2) // custom, prefilled with 127.0.0.1
 	a.proxyDraft.Password = "s3cret"
 	a.commitProxy()
-	tt := testerFor(a)
+	tt := testerFor(t, a)
 	tt.Frame()
 	if err := tt.Click("完成"); err != nil {
 		t.Fatal(err)

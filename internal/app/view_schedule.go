@@ -2,10 +2,13 @@ package app
 
 import (
 	"fmt"
-	"github.com/egoist/mygo/ui"
-	"go-downloader/internal/download"
 	"strings"
 	"time"
+
+	s "github.com/egoist/mygo/style"
+	"github.com/egoist/mygo/ui"
+
+	"go-downloader/internal/download"
 )
 
 type scheduleDraft struct {
@@ -85,45 +88,36 @@ func (a *app) saveSchedule() {
 	a.toast("下载计划已保存")
 }
 
-func (a *app) scheduleFields(c *ui.Context, key string, d *scheduleDraft) {
-	ui.Column(c).Gap(10).Children(func() {
-		c.Key(key + "-schedule-enabled")
-		ui.Checkbox(c, &d.enabled, "启用下载计划")
-		ui.Field(c, "最早开始时间（当前本地时间，可留空）", func() {
-			c.Key(key + "-schedule-start")
-			ui.TextInput(c, &d.start).Label("计划开始时间").Placeholder("YYYY-MM-DD HH:mm")
+func (a *app) scheduleFields(key string, d *scheduleDraft) {
+	ui.Column().Style(s.Gap(10)).Children(func() {
+		ui.Checkbox(bind(a, &d.enabled), "启用下载计划").Key(key + "-schedule-enabled")
+		ui.Field("最早开始时间（当前本地时间，可留空）", func() {
+			ui.TextInput(bind(a, &d.start)).Placeholder("YYYY-MM-DD HH:mm").Key(key + "-schedule-start").Label("计划开始时间")
 		})
-		c.Key(key + "-schedule-daily")
-		ui.Checkbox(c, &d.daily, "限定每日下载时段")
-		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-			c.Key(key + "-schedule-from")
-			ui.TextInput(c, &d.from).Label("每日开始时间").Disabled(!d.daily).Grow(1)
-			ui.Text(c, "至")
-			c.Key(key + "-schedule-until")
-			ui.TextInput(c, &d.until).Label("每日结束时间").Disabled(!d.daily).Grow(1)
+		ui.Checkbox(bind(a, &d.daily), "限定每日下载时段").Key(key + "-schedule-daily")
+		ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
+			ui.TextInput(bind(a, &d.from)).Key(key + "-schedule-from").Label("每日开始时间").
+				Disabled(observe(a, func() bool { return !d.daily })).Style(s.Grow(1))
+			ui.Text("至")
+			ui.TextInput(bind(a, &d.until)).Key(key + "-schedule-until").Label("每日结束时间").
+				Disabled(observe(a, func() bool { return !d.daily })).Style(s.Grow(1))
 		})
-		ui.Text(c, "时段包含起点、不包含终点，可跨午夜；仅在应用运行时调度，手动暂停优先。").FontSize(12).TextColor(a.palette.Muted)
+		ui.Text("时段包含起点、不包含终点，可跨午夜；仅在应用运行时调度，手动暂停优先。").Style(s.FontSize(12), s.TextColor(a.palette.Muted))
 	})
 }
 
-func (a *app) scheduleModal(c *ui.Context) {
-	if !a.scheduleEditor.open {
-		return
-	}
-	p := a.palette
-	width, height := c.Size()
-	c.Key("schedule-dialog-" + a.scheduleEditor.id)
-	ui.Modal(c, &a.scheduleEditor.open, func() {
-		ui.Column(c).Width(min(520, width-100)).Gap(14).Children(func() {
-			ui.Text(c, "下载计划").FontSize(20).Bold()
-			ui.Scroll(c).Height(min(310, height-250)).Children(func() { a.scheduleFields(c, "edit", &a.scheduleEditor.draft) })
-			if a.scheduleEditor.err != "" {
-				ui.Text(c, a.scheduleEditor.err).TextColor(p.Danger).FontSize(12)
-			}
-			ui.Row(c).Gap(8).Justify(ui.End).Children(func() {
-				ui.Button(c, "取消计划编辑").OnClick(func() { a.scheduleEditor = scheduleEditorState{} })
-				ui.PrimaryButton(c, "保存计划").OnClick(a.saveSchedule)
+func (a *app) scheduleModal() {
+	size := ui.Current().Size()
+	a.dialog(&a.scheduleEditor.open, func() { a.scheduleEditor = scheduleEditorState{} }, func() {
+		ui.Column().Style(s.Width(func() float32 { return min(520, size.Get().Width-100) }), s.Gap(14)).Children(func() {
+			ui.Text("下载计划").Style(s.FontSize(20), s.FontWeight(s.Bold))
+			ui.ScrollView().Style(s.Height(func() float32 { return min(310, size.Get().Height-250) })).
+				Children(func() { a.scheduleFields("edit", &a.scheduleEditor.draft) })
+			a.errorText(&a.scheduleEditor.err)
+			ui.Row().Style(s.Gap(8), s.Justify(s.End)).Children(func() {
+				ui.Button("取消计划编辑").OnClick(a.action(func() { a.scheduleEditor = scheduleEditorState{} }))
+				ui.PrimaryButton("保存计划").OnClick(a.action(a.saveSchedule))
 			})
 		})
-	}).Background(p.Card).Radius(14).Border(1, p.Border)
+	})
 }

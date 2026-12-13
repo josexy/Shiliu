@@ -3,13 +3,14 @@ package app
 import (
 	"context"
 	"fmt"
-	"go-downloader/internal/download"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"go-downloader/internal/download"
 
 	"github.com/egoist/mygo/ui"
 )
@@ -36,7 +37,7 @@ func TestSourceDialogFailureSaveAndExplicitContinue(t *testing.T) {
 	a := newTestApp(t, &fakeEngine{})
 	a.engine = m
 	a.openDetails(id)
-	tt := testerFor(a)
+	tt := testerFor(t, a)
 	if err := tt.Click("更新下载链接…"); err != nil {
 		t.Fatal(err)
 	}
@@ -103,7 +104,7 @@ func TestSourceDialogCancelAndStaleBackgroundResult(t *testing.T) {
 	a.source.headers = "Cookie: private=secret"
 	var jobs []func()
 	a.deps.async = func(fn func()) { jobs = append(jobs, fn) }
-	tt := testerFor(a)
+	tt := testerFor(t, a)
 	if err := tt.Click("验证新链接"); err != nil {
 		t.Fatal(err)
 	}
@@ -125,6 +126,7 @@ func TestSourceDialogCancelAndStaleBackgroundResult(t *testing.T) {
 		t.Fatal("stale result published")
 	}
 	a.source.url = "https://example.com/new"
+	a.edited()
 	tt.Frame()
 	tt.Key(0, ui.KeyEscape)
 	tt.Frame()
@@ -158,7 +160,7 @@ func TestVerificationDetailsStatesAndControls(t *testing.T) {
 			engine := &fakeEngine{items: []download.Item{it}}
 			a := newTestApp(t, engine)
 			a.openDetails(it.ID)
-			tt := testerFor(a)
+			tt := testerFor(t, a)
 			if !tt.HasText("完整性：" + verificationLabel(state)) {
 				t.Fatalf("missing state %s", state)
 			}
@@ -190,7 +192,7 @@ func TestSHAFormInputAndEditing(t *testing.T) {
 	a.openAdvanced()
 	a.advanced.url = "https://example.com/hash"
 	a.advanced.expectedSHA = "bad"
-	tt := testerFor(a)
+	tt := testerFor(t, a)
 	if err := tt.Click("创建下载"); err != nil {
 		t.Fatal(err)
 	}
@@ -198,6 +200,7 @@ func TestSHAFormInputAndEditing(t *testing.T) {
 		t.Fatal("invalid SHA created task")
 	}
 	a.advanced.expectedSHA = strings.Repeat("AB", 32)
+	a.edited()
 	tt.Frame()
 	if err := tt.Click("创建下载"); err != nil {
 		t.Fatal(err)
@@ -206,6 +209,7 @@ func TestSHAFormInputAndEditing(t *testing.T) {
 		t.Fatal("SHA not normalized")
 	}
 	a.openDetails(engine.items[0].ID)
+	a.edited()
 	tt.Frame()
 	if err := tt.Click("预期 SHA-256"); err != nil {
 		t.Fatal(err)
@@ -229,6 +233,7 @@ func TestSHAFormInputAndEditing(t *testing.T) {
 		t.Fatal("valid edit not applied")
 	}
 	a.openDetails(engine.items[0].ID)
+	a.edited()
 	tt.Frame()
 	if a.detailsSHA != strings.Repeat("cd", 32) {
 		t.Fatal("reopen lost digest")
@@ -246,7 +251,7 @@ func TestRestartDisplaysHistoricalMatchAsPending(t *testing.T) {
 	m.Restore([]download.Record{{ID: "history", URL: "https://example.com/file", Path: path, State: download.StateCompleted, ExpectedSHA256: strings.Repeat("a", 64), LastVerification: download.VerificationResult{State: download.VerificationMatched, CheckedAt: testNow, ActualSHA256: strings.Repeat("a", 64)}}})
 	a.engine = m
 	a.openDetails("history")
-	tt := testerFor(a)
+	tt := testerFor(t, a)
 	if !tt.HasText("完整性：待校验") || !tt.HasText("上次结果：匹配") {
 		t.Fatal("history shown as a current match")
 	}
