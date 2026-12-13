@@ -2,7 +2,10 @@ package app
 
 import (
 	"fmt"
+
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
+
 	"go-downloader/internal/download"
 )
 
@@ -35,12 +38,14 @@ func (a *app) moveQueue(id string, move download.QueueMove) {
 	a.dirty.Store(true)
 }
 
-func (a *app) queueControls(c *ui.Context, it download.Item) {
-	ui.Text(c, queuePositionLabel(it)).FontSize(13).TextColor(a.palette.Muted)
-	ui.Row(c).Gap(8).Children(func() {
-		for _, action := range queueActions(it) {
-			c.Key("queue-" + it.ID + string(action.move))
-			ui.Button(c, action.label).Disabled(action.disabled).OnClick(func() { a.moveQueue(it.ID, action.move) })
+func (a *app) queueControls(current ui.Reader[download.Item]) {
+	ui.Text(func() string { return queuePositionLabel(current.Get()) }).Style(s.FontSize(13), s.TextColor(a.palette.Muted))
+	ui.Row().Style(s.Gap(8)).Children(func() {
+		it := current.Peek()
+		for i, action := range queueActions(it) {
+			ui.Button(action.label).Key("queue-" + it.ID + string(action.move)).
+				Disabled(func() bool { return queueActions(current.Get())[i].disabled }).
+				OnClick(a.action(func() { a.moveQueue(it.ID, action.move) }))
 		}
 	})
 }

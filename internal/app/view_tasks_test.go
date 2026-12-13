@@ -3,15 +3,16 @@ package app
 import (
 	"encoding/json"
 	"fmt"
-	"go-downloader/internal/diagnostics"
-	"go-downloader/internal/download"
-	"go-downloader/internal/settings"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"testing"
 	"time"
+
+	"go-downloader/internal/diagnostics"
+	"go-downloader/internal/download"
+	"go-downloader/internal/settings"
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
@@ -51,7 +52,7 @@ func TestQueueUIUsesFullQueueDespiteFilterAndNameSort(t *testing.T) {
 	a.s.Sort = settings.SortName
 	a.query = "a.zip"
 	a.openDetails(items[3].ID)
-	tt := testerFor(a)
+	tt := testerFor(t, a)
 	if !tt.HasText("队列位置 3 / 3") {
 		t.Fatal(tt.Texts())
 	}
@@ -88,7 +89,7 @@ func TestQueueMenusAndDisabledActions(t *testing.T) {
 		f := &fakeEngine{items: []download.Item{it}}
 		a := newTestApp(t, f)
 		a.s.View = view
-		tt := testerFor(a)
+		tt := testerFor(t, a)
 		if err := tt.RightClick("q.zip"); err != nil {
 			t.Fatal(err)
 		}
@@ -120,11 +121,12 @@ func TestHistoryDetailsUpdateReopenAndRemove(t *testing.T) {
 	f := &fakeEngine{items: []download.Item{it}, histories: map[string][]download.SpeedSample{}}
 	a := newTestApp(t, f)
 	a.openDetails(it.ID)
-	tt := testerFor(a)
+	tt := testerFor(t, a)
 	if !tt.HasText("等待采样") {
 		t.Fatal(tt.Texts())
 	}
 	f.histories[it.ID] = []download.SpeedSample{{At: testNow.Add(-time.Second), BytesPerSecond: 1024}, {At: testNow, BytesPerSecond: 2048}}
+	f.onChange()
 	tt.Frame()
 	if !tt.HasText("当前 2.00 KB/s") || !tt.HasText("峰值 2.00 KB/s") {
 		t.Fatal(tt.Texts())
@@ -133,17 +135,20 @@ func TestHistoryDetailsUpdateReopenAndRemove(t *testing.T) {
 		t.Fatal(err)
 	}
 	a.openDetails(it.ID)
+	a.edited()
 	tt.Frame()
 	if !tt.HasText("有效 2 点") {
 		t.Fatal("reopen lost history")
 	}
 	f.items[0].State = download.StatePaused
+	f.onChange()
 	tt.Frame()
 	if !tt.HasText("当前 0 B/s") {
 		t.Fatal("paused speed not zero")
 	}
 	f.items = nil
 	delete(f.histories, it.ID)
+	f.onChange()
 	tt.Frame()
 	if !tt.HasText("此任务已从列表移除") || tt.HasText("峰值") {
 		t.Fatal("removed task kept history view")
@@ -192,7 +197,7 @@ func TestDiagnosticExportBusyCancelAndSnapshot(t *testing.T) {
 	a.deps.saveDiagnostics = func(*mygo.Window) (string, error) { return path, nil }
 	a.diagnostics.Record(diagnostics.NewEvent(diagnostics.HTTP, "one", "https://example.com/file?secret=hidden", 503, 0, nil))
 	a.openSettings(3)
-	tt := testerFor(a)
+	tt := testerFor(t, a)
 	if err := tt.Click("导出诊断日志"); err != nil {
 		t.Fatal(err)
 	}

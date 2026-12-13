@@ -2,7 +2,10 @@ package app
 
 import (
 	"fmt"
+
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
+
 	"go-downloader/internal/download"
 )
 
@@ -37,28 +40,26 @@ func (a *app) applyConnections() {
 	a.saveSettings()
 }
 
-func (a *app) connectionSettings(c *ui.Context) {
+func (a *app) connectionSettings() {
 	p := a.palette
-	ui.Column(c).Padding(12).Gap(10).Background(p.Canvas).Radius(8).Children(func() {
-		ui.Text(c, "连接数量").FontSize(14)
-		ui.Text(c, "全局 1–64，默认任务 1–8。多连接不保证提速。").FontSize(12).TextColor(p.Muted)
-		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-			ui.Row(c).Gap(8).Children(func() {
-				ui.Text(c, "全局").Width(34)
-				c.Key("global-connections")
-				ui.TextInput(c, &a.globalConnections).Width(70).Label("全局连接上限").OnSubmit(a.applyConnections)
-				ui.Text(c, "默认").Width(34)
-				c.Key("default-connections")
-				ui.TextInput(c, &a.defaultConnections).Width(70).Label("默认任务连接数").OnSubmit(a.applyConnections)
+	ui.Column().Style(s.Padding(12), s.Gap(10), s.Background(p.Canvas), s.Radius(8)).Children(func() {
+		ui.Text("连接数量").Style(s.FontSize(14))
+		ui.Text("全局 1–64，默认任务 1–8。多连接不保证提速。").Style(s.FontSize(12), s.TextColor(p.Muted))
+		ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
+			ui.Row().Style(s.Gap(8)).Children(func() {
+				ui.Text("全局").Style(s.Width(34))
+				ui.TextInput(bind(a, &a.globalConnections)).OnSubmit(a.action(a.applyConnections)).Key("global-connections").
+					Style(s.Width(70)).Label("全局连接上限")
+				ui.Text("默认").Style(s.Width(34))
+				ui.TextInput(bind(a, &a.defaultConnections)).OnSubmit(a.action(a.applyConnections)).Key("default-connections").
+					Style(s.Width(70)).Label("默认任务连接数")
 			})
-			ui.Spacer(c)
-			ui.Button(c, "应用连接设置").OnClick(a.applyConnections)
+			ui.Spacer()
+			ui.Button("应用连接设置").OnClick(a.action(a.applyConnections))
 		})
-		ui.Text(c, "全局上限立即生效；默认连接数只影响新任务。").FontSize(12).TextColor(p.Muted)
+		ui.Text("全局上限立即生效；默认连接数只影响新任务。").Style(s.FontSize(12), s.TextColor(p.Muted))
 	})
-	if a.connectionsErr != "" {
-		ui.Text(c, a.connectionsErr).FontSize(12).TextColor(p.Danger)
-	}
+	a.errorText(&a.connectionsErr)
 }
 
 func (a *app) applyTaskConnections() {
@@ -75,19 +76,17 @@ func (a *app) applyTaskConnections() {
 	a.toast("连接数将在此任务下次开始时生效")
 }
 
-func (a *app) taskConnectionControls(c *ui.Context, it download.Item) {
+func (a *app) taskConnectionControls(current ui.Reader[download.Item]) {
 	p := a.palette
-	ui.Field(c, "任务连接数（1–8，下次开始生效）", func() {
-		ui.Row(c).Gap(8).Children(func() {
-			c.Key("task-connections-" + it.ID)
-			ui.TextInput(c, &a.detailsConnections).Label("详情任务连接数").Grow(1).OnSubmit(a.applyTaskConnections)
-			ui.Button(c, "应用连接数").OnClick(a.applyTaskConnections)
+	ui.Field("任务连接数（1–8，下次开始生效）", func() {
+		ui.Row().Style(s.Gap(8)).Children(func() {
+			ui.TextInput(bind(a, &a.detailsConnections)).OnSubmit(a.action(a.applyTaskConnections)).
+				Key("task-connections-" + a.detailsID).Label("详情任务连接数").Style(s.Grow(1))
+			ui.Button("应用连接数").OnClick(a.action(a.applyTaskConnections))
 		})
 	})
-	if it.FallbackReason != "" {
-		ui.Text(c, it.FallbackReason).FontSize(12).TextColor(p.Muted)
-	}
-	if a.detailsConnectionsErr != "" {
-		ui.Text(c, a.detailsConnectionsErr).FontSize(12).TextColor(p.Danger)
-	}
+	ui.Show(func() bool { return current.Get().FallbackReason != "" }, func() {
+		ui.Text(func() string { return current.Get().FallbackReason }).Style(s.FontSize(12), s.TextColor(p.Muted))
+	})
+	a.errorText(&a.detailsConnectionsErr)
 }

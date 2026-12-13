@@ -5,12 +5,14 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"fmt"
-	"github.com/egoist/mygo/transfer"
-	"go-downloader/internal/download"
 	"slices"
 	"sort"
 	"strings"
 	"unicode/utf8"
+
+	"github.com/egoist/mygo/transfer"
+
+	"go-downloader/internal/download"
 )
 
 const maxClipboardBytes = 1024 * 1024
@@ -159,7 +161,10 @@ func (a *app) clipboardChanged(generation uint64) {
 	if a.clipboard.cancel != nil {
 		a.clipboard.cancel()
 	}
-	a.clipboard.pending = nil
+	if len(a.clipboard.pending) > 0 {
+		a.clipboard.pending = nil
+		a.edited()
+	}
 	text, err := a.deps.readClipboardText()
 	if err != nil || len(text) == 0 || len(text) > maxClipboardBytes {
 		return

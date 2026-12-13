@@ -37,7 +37,7 @@
 - 原生应用保留 `mygo.json`。修改配置前核对当前 MyGo 依赖源码中的 `docs/configuration.md` 和 `cmd/mygo/config.go`；保持 `linux.webview: false`，无需引入前端配置或 JavaScript 运行时。
 - `slug` 和 `identifier` 是安装与系统集成标识，发布后保持稳定，不能仅因展示名称调整而随意替换。打包命名与平台配置见 [开发指南](docs/development.md#构建与打包)。
 - 保留 `internal/app/app_identity.go` 的旧数据目录与凭据服务兼容逻辑：新目录优先，旧目录复用时不搬移或覆盖数据；安装版、`mygo dev` 与直接运行保持隔离。数据目录选择必须在单实例锁及创建新数据目录之前完成。
-- 自动更新使用 MyGo 的 `plugins/updater/native`，保持纯原生 UI。更新公钥在 `mygo.json`，私钥仅存仓库外及 GitHub Secret `MYGO_UPDATER_PRIVATE_KEY`，不得提交或打印；已发布后保持密钥稳定。更新重启须走正常退出保存流程。
+- 自动更新使用 MyGo 的 `plugins/updater`，保持纯原生 UI。更新公钥在 `mygo.json`，私钥仅存仓库外及 GitHub Secret `MYGO_UPDATER_PRIVATE_KEY`，不得提交或打印；已发布后保持密钥稳定。更新重启须走正常退出保存流程。
 
 ## MyGo UI 开发
 
@@ -47,12 +47,11 @@
 go list -m -f '{{.Dir}}' github.com/egoist/mygo
 ```
 
-- `ui.Element` 和控件 parts 只属于当前构建轮次，不存入应用状态或后台任务。持久状态使用数据字段、控件状态和 `ui.Handle`。
-- 不在应用状态或后台任务中保存 `*ui.Context`。需要长期使用的剪贴板、URL 和重绘能力时捕获 `c.Services()`。
-- 有状态控件在构造前通过 `c.Key(...)` 指定稳定身份；列表和网格使用任务 ID 作为稳定键。
-- 输入绑定到持久字段；衍生的分段选择等值按技能中的输入时序在操作回调中写回。
-- 视图可能为同一事件构建多次。下载、文件操作、设置保存等副作用通过操作回调或受保护的后台任务触发。
-- 慢速 I/O 放在后台执行。后台结果通过 `Window.Update` 或现有 `dispatch` 发布到 UI 状态；`Invalidate` 仅请求重绘，不负责同步状态修改。
+- 原生视图使用 `func()`，在窗口挂载时构建一次。变化的属性绑定 `ui.Signal`、`ui.NewMemo` 或读取信号的函数。动态结构使用 `ui.Show`、`ui.For` 或小范围的 `ui.DynamicOn`。
+- `ui.Element` 的生命周期与挂载的控件一致。焦点引用留在视图内，使用局部变量或 `.Ref(&el)`，不将控件、parts 或 `*ui.Context` 存入应用状态或后台任务。视图和处理函数中可用 `ui.Current()`。
+- 有状态控件使用 `.Key(...)`，列表和网格使用任务 ID 作为稳定键。将频繁变化的进度与控件身份分开，保留滚动、焦点和按下状态。
+- 控件绑定信号，复用 `internal/app/view_state.go` 的字段绑定和操作回调。需要响应状态变化时通过 `ui.Watch` 跟踪，避免在构建、属性绑定或绘制时写信号。视图卸载时通过 `ui.OnCleanup` 释放监听。
+- 慢速 I/O 放在后台执行。通过 `Window.Update` 或现有 `dispatch` 在 UI 线程发布结果。`Invalidate` 仅请求重绘，不能代替信号更新。
 - 配色集中维护在 `internal/app/style.go`，同时检查浅色、深色、选中、悬停、禁用和错误状态。保留键盘焦点、工具提示和无障碍标签。
 - 自定义标题栏保留拖动、最大化/还原、正常关闭流程以及 `MaximizeButton()` 的贴靠区域；不要用 `Destroy` 替代正常关闭。
 

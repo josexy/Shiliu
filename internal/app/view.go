@@ -3,8 +3,8 @@ package app
 import (
 	"fmt"
 	"strconv"
-	"strings"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"go-downloader/internal/appinfo"
@@ -12,93 +12,86 @@ import (
 	"go-downloader/internal/settings"
 )
 
-// view builds the window's interface from the app's state, every frame.
-func (a *app) view(c *ui.Context) {
-	a.now = a.deps.now()
-	a.dark = a.s.Dark(c.Theme().Dark)
-	a.palette = paletteFor(a.dark)
-	c.SetTheme(a.palette.theme())
-
-	// The settings dialog may have closed in the frame before, by its
-	// button or by Escape; keep what it edited.
-	if a.settingsWasOpen && !a.settingsOpen {
-		a.settingsWasOpen = false
-		a.afterSettingsClosed()
-	}
-
-	items, summary := a.engine.Snapshot()
-	a.summary = summary
-	a.visible = a.computeVisible(items)
-	a.pruneSelection()
-	a.measureRail(items)
-
-	for _, message := range a.toasts {
-		c.Toast(message)
-	}
-	a.toasts = nil
-
-	a.shortcuts(c)
-
-	p := a.palette
-	c.Root().Background(p.Canvas)
-	ui.Column(c).Fill().Children(func() {
-		a.header(c, summary)
-		a.progressRail(c)
-		ui.Row(c).Grow(1).FillWidth().AlignItems(ui.Stretch).Children(func() {
-			a.sidebar(c, summary)
-			a.content(c, summary)
-		})
+// view mounts once. Only a change of appearance replaces the themed tree.
+func (a *app) view() {
+	c := ui.Current()
+	light, dark := paletteFor(false).theme(), paletteFor(true).theme()
+	ui.Watch(field(a, &a.s.Theme), func(theme, _ settings.Theme) {
+		switch theme {
+		case settings.ThemeLight:
+			c.SetTheme(light)
+		case settings.ThemeDark:
+			c.SetTheme(dark)
+		default:
+			c.SetThemes(light, dark)
+		}
 	})
-	a.settingsModal(c)
-	a.confirmModal(c)
-	a.advancedModal(c)
-	a.detailsModal(c, items)
-	a.taskListModal(c)
-	a.sourceModal(c)
-	a.scheduleModal(c)
-	a.rulesModal(c)
+	ui.Watch(a.edits.Get, func(_, _ uint64) {
+		for _, message := range a.toasts {
+			c.Toast(message)
+		}
+		a.toasts = nil
+	})
+	a.readSnapshot()
+	ui.DynamicOn(func() bool { return c.Theme().Dark }, func(dark bool) {
+		a.dark = dark
+		a.palette = paletteFor(dark)
+		a.windowContent()
+	})
 }
 
-// shortcuts handles the window's keys.
-func (a *app) shortcuts(c *ui.Context) {
-	if c.Shortcut(ui.Cmd, ui.KeyComma) {
-		a.openSettings(0)
-	}
-	if c.Shortcut(ui.Cmd, ui.KeyF) {
-		a.focusSearch = true
-	}
-	if c.Shortcut(ui.Cmd, ui.KeyEnter) && strings.TrimSpace(a.input) != "" && !a.settingsOpen && !a.advanced.open && !a.detailsOpen && !a.confirm.open && !a.taskList.open && !a.source.open && !a.scheduleEditor.open {
-		a.addDownloads()
-	}
+func (a *app) windowContent() {
+	p := a.palette
+	var search ui.Element
+	ui.Shortcut(ui.Cmd, ui.KeyComma, a.action(func() { a.openSettings(0) }))
+	ui.Shortcut(ui.Cmd, ui.KeyF, func() { search.Focus() })
+	ui.Shortcut(ui.Cmd, ui.KeyEnter, a.action(a.addDownloads))
+	ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(p.Canvas)).Children(func() {
+		search = a.header()
+		a.progressRail()
+		ui.Row().Style(s.Grow(1), s.Width(s.Fill), s.Align(s.Stretch)).Children(func() {
+			a.sidebar()
+			a.content()
+		})
+	})
+	a.settingsModal()
+	a.confirmModal()
+	a.advancedModal()
+	a.detailsModal()
+	a.taskListModal()
+	a.sourceModal()
+	a.scheduleModal()
+	a.rulesModal()
 }
 
 // header is the custom title bar. Interactive children take their own input;
 // the remaining area drags the window and handles title-bar double clicks.
-func (a *app) header(c *ui.Context, summary download.Summary) {
+func (a *app) header() ui.Element {
+	var search ui.Element
 	p := a.palette
-	ui.Row(c).Height(titleBarHeight).FillWidth().Background(p.Card).DragWindow().Children(func() {
-		ui.Row(c).Grow(1).Padding(0, 20).Gap(12).AlignItems(ui.Center).Children(func() {
-			appLogo(c, 36)
-			ui.Column(c).Gap(3).Children(func() {
-				ui.Text(c, appinfo.Name).FontSize(17).Bold()
-				ui.Text(c, headerSubtitle(summary)).FontSize(12).TextColor(p.Muted)
+	ui.Row().Style(s.Height(titleBarHeight), s.Width(s.Fill), s.Background(p.Card)).DragWindow().Children(func() {
+		ui.Row().Style(s.Grow(1), s.Padding(0, 20), s.Gap(12), s.Align(s.Center)).Children(func() {
+			appLogo(36)
+			ui.Column().Style(s.Gap(3)).Children(func() {
+				ui.Text(appinfo.Name).Style(s.FontSize(17), s.FontWeight(s.Bold))
+				ui.Text(func() string {
+					a.transfers.Get()
+					return headerSubtitle(a.summary)
+				}).Style(s.FontSize(12), s.TextColor(p.Muted))
 			})
-			ui.Spacer(c)
-			search := ui.SearchField(c, &a.query).Width(220).FontSize(13).
-				Background(p.Canvas).Label("搜索下载").Placeholder("搜索文件名或链接")
-			if a.focusSearch {
-				search.Focus()
-				a.focusSearch = false
-			}
-			a.themeSwitch(c)
-			iconButton(c, p, "设置", icoSettings, false, func() { a.openSettings(0) })
+			ui.Spacer()
+			search = ui.SearchField(bind(a, &a.query, a.refreshDownloads)).
+				Placeholder("搜索文件名或链接").Style(s.Width(220), s.FontSize(13), s.Background(p.Canvas)).Label("搜索下载")
+			a.themeSwitch()
+			a.iconButton(p, "设置", icoSettings, false, func() { a.openSettings(0) })
 		})
 		var window titleBarWindow
 		if a.win != nil {
 			window = a.win
 		}
-		windowButtons(c, p, window)
+		windowButtons(p, window)
 	})
+	return search
 }
 
 func headerSubtitle(summary download.Summary) string {
@@ -141,184 +134,166 @@ func (a *app) measureRail(items []download.Item) {
 
 // progressRail is the thin line under the header: the share of the working
 // downloads already transferred.
-func (a *app) progressRail(c *ui.Context) {
+func (a *app) progressRail() {
 	p := a.palette
-	if !a.railOn {
-		ui.Box(c).Height(1).FillWidth().Background(p.Border)
-		return
+	value := func() float64 {
+		a.transfers.Get()
+		return min(1, max(0, a.railValue))
 	}
-	value := a.railValue
-	if value < 0 {
-		value = 0
-	}
-	if value > 1 {
-		value = 1
-	}
-	track := ui.Box(c).Height(3).FillWidth().Background(p.Track).Clip().
-		Label(fmt.Sprintf("当前下载总进度 %.0f%%", value*100))
-	track.Children(func() {
-		ui.Box(c).Height(3).WidthPercent(float32(value * 100)).Background(p.Accent)
+	ui.Show(func() bool {
+		a.transfers.Get()
+		return a.railOn
+	}, func() {
+		ui.Box().Style(s.Height(3), s.Width(s.Fill), s.Background(p.Track), s.Overflow(s.Clip)).
+			Label(func() string { return fmt.Sprintf("当前下载总进度 %.0f%%", value()*100) }).
+			Children(func() {
+				ui.Box().Style(s.Height(3), s.Width(func() s.Length {
+					return s.Percent(float32(value() * 100))
+				}), s.Background(p.Accent))
+			})
+	}, func() {
+		ui.Box().Style(s.Height(1), s.Width(s.Fill), s.Background(p.Border))
 	})
 }
 
 // themeSwitch is the three-way light/dark/system control in the header.
-func (a *app) themeSwitch(c *ui.Context) {
-	a.segmented(c, settings.ThemeLabels,
+func (a *app) themeSwitch() {
+	a.segmented(settings.ThemeLabels,
 		[]*ui.SVG{icoSun, icoMoon, icoMonitor},
-		settings.ThemeIndex(a.s.Theme), false,
+		&a.themeIdx, false,
 		func(i int) { a.setTheme(settings.ThemeValues[i]) })
 }
 
 // sidebar lists the filters, the download folder and the proxy state.
-func (a *app) sidebar(c *ui.Context, summary download.Summary) {
+func (a *app) sidebar() {
 	p := a.palette
-	selected := a.filter
-	ui.Column(c).Width(218).FillHeight().Background(p.Sidebar).
-		BorderWidth(0, 1, 0, 0).BorderColor(p.Border).
-		Padding(20, 14, 16, 14).Gap(14).Children(func() {
-		sectionLabel(c, p, "下载管理").Padding(0, 10)
-		base := c.Theme()
-		side := *base
-		side.Surface = p.Sidebar
-		side.SurfacePressed = p.SelectionFill
-		side.Accent = p.Accent
-		side.AccentText = p.SelectionText
-		c.SetTheme(&side)
-		ui.Sidebar(c, &selected, func() {
-			for _, item := range []struct {
-				id    string
-				icon  *ui.SVG
-				label string
-				count int
-			}{
-				{filterAll, icoInbox, "全部", summary.Total},
-				{filterActive, icoDownload, "正在下载", summary.Active},
-				{filterPaused, icoPause, "暂停中", summary.Paused},
-				{filterCompleted, icoCheck, "下载完成", summary.Completed},
-				{filterFailed, icoAlert, "下载失败", summary.Failed},
-			} {
-				item := item
-				entry := ui.SidebarItem(c, item.id, item.icon, item.label).
-					Height(42).Padding(8, 10).Radius(8).FontSize(14)
-				if item.id == a.filter {
-					entry.Background(p.SelectionFill).TextColor(p.SelectionText)
+	selected := bind(a, &a.filter, func() { a.selection.Clear(); a.refreshDownloads() })
+	ui.Column().Style(s.Width(218), s.Height(s.Fill), s.Background(p.Sidebar), s.BorderColor(p.Border),
+		s.Padding(20, 14, 16, 14), s.Gap(14), s.BorderWidth(0, 1, 0, 0)).Children(func() {
+		sectionLabel(p, "下载管理").Style(s.Padding(0, 10))
+		side := p.theme()
+		side.Surface, side.SurfacePressed, side.AccentText = p.Sidebar, p.SelectionFill, p.SelectionText
+		ui.Themed(side).Style(s.Width(s.Fill), s.Background(s.Transparent)).Children(func() {
+			ui.Sidebar(selected, func() {
+				for _, item := range []struct {
+					id    string
+					icon  *ui.SVG
+					label string
+					count *int
+				}{
+					{filterAll, icoInbox, "全部", &a.summary.Total},
+					{filterActive, icoDownload, "正在下载", &a.summary.Active},
+					{filterPaused, icoPause, "暂停中", &a.summary.Paused},
+					{filterCompleted, icoCheck, "下载完成", &a.summary.Completed},
+					{filterFailed, icoAlert, "下载失败", &a.summary.Failed},
+				} {
+					ui.SidebarItem(item.id, item.icon, item.label).Style(s.Height(42), s.Padding(8, 10), s.Radius(8),
+						s.FontSize(14), s.Dynamic(func() s.Attr {
+							if selected.Get() == item.id {
+								return s.Of(s.Background(p.SelectionFill), s.Hover(s.Background(p.SelectionFill)),
+									s.TextColor(p.SelectionText))
+							}
+							return s.Attr{}
+						})).Children(func() {
+						ui.Text(func() string {
+							a.transfers.Get()
+							return strconv.Itoa(*item.count)
+						}).Style(s.FontSize(12), s.FontFeatures("tnum"), s.TextColor(func() s.Color {
+							if selected.Get() == item.id {
+								return p.SelectionText
+							}
+							return p.Muted
+						}))
+					})
 				}
-				entry.Children(func() {
-					badge := ui.Text(c, strconv.Itoa(item.count)).FontSize(12).
-						FontFeatures("tnum").TextColor(p.Muted)
-					if item.id == a.filter {
-						badge.TextColor(p.SelectionText)
-					}
-				})
-			}
-		}).FillWidth().Padding(0).Gap(5)
-		c.SetTheme(base)
-		ui.Spacer(c)
-		a.folderCard(c)
-		a.proxyCard(c)
+			}).Style(s.Width(s.Fill), s.Padding(0), s.Gap(5))
+		})
+		ui.Spacer()
+		a.folderCard()
+		a.proxyCard()
 	})
-	if selected != a.filter && isFilter(selected) {
-		a.filter = selected
-		a.selection.Clear()
-	}
-}
-
-func isFilter(id string) bool {
-	switch id {
-	case filterAll, filterActive, filterPaused, filterCompleted, filterFailed:
-		return true
-	}
-	return false
 }
 
 // folderCard shows where new downloads go.
-func (a *app) folderCard(c *ui.Context) {
+func (a *app) folderCard() {
 	p := a.palette
-	ui.Column(c).Padding(12, 10).Gap(10).
-		BorderWidth(1, 0, 0, 0).BorderColor(p.Border).Children(func() {
-		sectionLabel(c, p, "保存到")
-		ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
-			ui.Icon(c, icoFolder).FontSize(13).TextColor(p.Muted)
-			ui.Text(c, folderLabel(a.s.DownloadDir)).FontSize(13).SingleLine().Grow(1).Tooltip(a.s.DownloadDir)
+	ui.Column().Style(s.Padding(12, 10), s.Gap(10), s.BorderColor(p.Border), s.BorderWidth(1, 0, 0, 0)).Children(func() {
+		sectionLabel(p, "保存到")
+		ui.Row().Style(s.Gap(6), s.Align(s.Center)).Children(func() {
+			ui.Icon(icoFolder).Style(s.FontSize(13), s.TextColor(p.Muted))
+			ui.Text(observe(a, func() string { return folderLabel(a.s.DownloadDir) })).Style(s.FontSize(13),
+				s.SingleLine(true), s.Grow(1)).Tooltip(field(a, &a.s.DownloadDir))
 		})
-		ui.Row(c).Gap(6).Children(func() {
-			if smallButton(c, "更改").Clicked() {
-				a.chooseFolder()
-			}
-			if smallButton(c, "打开").Clicked() {
-				a.revealDownloadDir()
-			}
+		ui.Row().Style(s.Gap(6)).Children(func() {
+			smallButton("更改").OnClick(a.action(a.chooseFolder))
+			smallButton("打开").OnClick(a.action(a.revealDownloadDir))
 		})
 	})
 }
 
 // proxyCard opens the proxy settings.
-func (a *app) proxyCard(c *ui.Context) {
+func (a *app) proxyCard() {
 	p := a.palette
-	card := ui.Row(c).Padding(10).Gap(8).Radius(8).
-		AlignItems(ui.Center).Cursor(ui.CursorPointer)
-	if card.Hovered() {
-		card.Background(p.CardHover)
-	}
-	card.OnClick(func() { a.openSettings(1) })
+	card := ui.Row().Style(s.Padding(10), s.Gap(8), s.Radius(8), s.Align(s.Center), s.Cursor(s.CursorPointer))
+	card.Style(s.Hover(s.Background(p.CardHover)))
+	card.OnClick(a.action(func() { a.openSettings(1) }))
 	card.Children(func() {
-		ui.Icon(c, icoShield).FontSize(14).TextColor(p.Accent)
-		ui.Column(c).Grow(1).Gap(1).Children(func() {
-			ui.Text(c, a.proxySummaryShort()).FontSize(12).SingleLine()
-			ui.Text(c, "代理设置").FontSize(11).TextColor(p.Muted)
+		ui.Icon(icoShield).Style(s.FontSize(14), s.TextColor(p.Accent))
+		ui.Column().Style(s.Grow(1), s.Gap(1)).Children(func() {
+			ui.Text(observe(a, a.proxySummaryShort)).Style(s.FontSize(12), s.SingleLine(true))
+			ui.Text("代理设置").Style(s.FontSize(11), s.TextColor(p.Muted))
 		})
-		ui.Icon(c, icoChevron).FontSize(12).TextColor(p.Muted)
+		ui.Icon(icoChevron).Style(s.FontSize(12), s.TextColor(p.Muted))
 	})
 }
 
 // content is the main column: add card, toolbar and the downloads.
-func (a *app) content(c *ui.Context, summary download.Summary) {
+func (a *app) content() {
 	p := a.palette
-	ui.Column(c).Grow(1).FillHeight().Background(p.Canvas).Padding(22, 24).Gap(18).Children(func() {
-		a.addCard(c)
-		a.clipboardPrompt(c)
-		a.toolbar(c, summary)
-		ui.Box(c).Grow(1).FillWidth().Children(func() {
-			if len(a.visible) == 0 {
-				a.emptyState(c)
-				return
-			}
-			if a.s.View == settings.ViewCards {
-				a.cards(c)
-			} else {
-				a.rows(c)
-			}
+	ui.Column().Style(s.Grow(1), s.Height(s.Fill), s.Background(p.Canvas), s.Padding(22, 24), s.Gap(18)).Children(func() {
+		a.addCard()
+		a.clipboardPrompt()
+		a.toolbar()
+		ui.Box().Style(s.Grow(1), s.Width(s.Fill)).Children(func() {
+			ui.Show(func() bool {
+				a.transfers.Get()
+				return len(a.visible) == 0
+			}, func() {
+				branch(observe(a, a.downloadsTitle), a.emptyState)
+			}, func() {
+				ui.Show(observe(a, func() bool { return a.s.View == settings.ViewCards }), a.cards, a.rows)
+			})
 		})
 	})
 }
 
 // emptyState shows what to do when there is nothing to list.
-func (a *app) emptyState(c *ui.Context) {
+func (a *app) emptyState() {
 	p := a.palette
 	filtered := a.query != "" || a.filter != filterAll
-	ui.Column(c).Fill().Center().Gap(14).Radius(12).Background(p.Card).Border(1, p.Border).Children(func() {
-		circle := ui.Box(c).Size(64, 64).Radius(20).Background(p.AccentTint).Center()
+	ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Align(s.Center), s.Justify(s.Center), s.Gap(14),
+		s.Radius(12), s.Background(p.Card), s.BorderWidth(1), s.BorderColor(p.Border)).Children(func() {
+		circle := ui.Box().Style(s.Width(64), s.Height(64), s.Radius(20), s.Background(p.AccentTint),
+			s.Align(s.Center), s.Justify(s.Center))
 		circle.Children(func() {
-			ui.Icon(c, icoDownload).FontSize(26).TextColor(p.Accent)
+			ui.Icon(icoDownload).Style(s.FontSize(26), s.TextColor(p.Accent))
 		})
 		if filtered {
-			ui.Text(c, "没有匹配的下载").FontSize(18).Bold()
-			ui.Text(c, "换个关键词或筛选条件试试").FontSize(13).TextColor(p.Muted)
-			ui.Row(c).Justify(ui.Center).Children(func() {
-				if smallButton(c, "清除筛选").Clicked() {
+			ui.Text("没有匹配的下载").Style(s.FontSize(18), s.FontWeight(s.Bold))
+			ui.Text("换个关键词或筛选条件试试").Style(s.FontSize(13), s.TextColor(p.Muted))
+			ui.Row().Style(s.Justify(s.Center)).Children(func() {
+				smallButton("清除筛选").OnClick(a.action(func() {
 					a.query = ""
 					a.filter = filterAll
 					a.selection.Clear()
-				}
+				}))
 			})
 			return
 		}
-		ui.Text(c, "还没有下载").FontSize(18).Bold()
-		ui.Text(c, "在上方粘贴链接，即可开始下载").FontSize(13).TextColor(p.Muted)
-		ui.Row(c).Justify(ui.Center).Children(func() {
-			if ui.PrimaryButton(c, "从剪贴板粘贴").FontSize(12).Padding(6, 14).Radius(8).Clicked() {
-				a.pasteClipboard(c)
-			}
+		ui.Text("还没有下载").Style(s.FontSize(18), s.FontWeight(s.Bold))
+		ui.Text("在上方粘贴链接，即可开始下载").Style(s.FontSize(13), s.TextColor(p.Muted))
+		ui.Row().Style(s.Justify(s.Center)).Children(func() {
+			ui.PrimaryButton("从剪贴板粘贴").Style(s.FontSize(12), s.Padding(6, 14), s.Radius(8)).OnClick(a.action(a.pasteClipboard))
 		})
 	})
 }

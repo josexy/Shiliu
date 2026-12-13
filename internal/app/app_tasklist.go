@@ -3,23 +3,21 @@ package app
 import (
 	"context"
 	"fmt"
-	"go-downloader/internal/download"
 
-	"github.com/egoist/mygo/ui"
+	"go-downloader/internal/download"
 
 	"go-downloader/internal/tasklist"
 )
 
 type taskListState struct {
-	drop                                  bool
-	batchID                               uint64
-	open, wasOpen, export, busy, finished bool
-	generation                            uint64
-	ctx                                   context.Context
-	cancel                                context.CancelFunc
-	preview                               tasklist.Preview
-	list                                  ui.ListState
-	message, err                          string
+	drop                         bool
+	batchID                      uint64
+	open, export, busy, finished bool
+	generation                   uint64
+	ctx                          context.Context
+	cancel                       context.CancelFunc
+	preview                      tasklist.Preview
+	message, err                 string
 }
 
 func (a *app) openTaskList(export bool) {
@@ -33,6 +31,7 @@ func (a *app) openImport() {
 		a.openTaskList(false)
 	}
 }
+
 func (a *app) openExport() {
 	if !a.stopping {
 		a.openTaskList(true)
@@ -98,7 +97,7 @@ func (a *app) readTaskList(path string) {
 				return
 			}
 			a.taskList.preview, a.taskList.err = preview, ""
-			a.taskList.list = ui.ListState{}
+
 		})
 	})
 }
@@ -171,7 +170,7 @@ func (a *app) exportTaskList(selectedOnly bool) {
 	var selected map[string]bool
 	if selectedOnly {
 		selected = map[string]bool{}
-		for id := range a.selection.All() {
+		for _, id := range a.selection.Keys() {
 			selected[id] = true
 		}
 	}

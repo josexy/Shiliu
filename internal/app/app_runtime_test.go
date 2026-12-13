@@ -2,9 +2,6 @@ package app
 
 import (
 	"context"
-	"go-downloader/internal/appinfo"
-	"go-downloader/internal/download"
-	"go-downloader/internal/proxy"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -12,7 +9,12 @@ import (
 	"testing"
 	"time"
 
+	"go-downloader/internal/appinfo"
+	"go-downloader/internal/download"
+	"go-downloader/internal/proxy"
+
 	"github.com/egoist/mygo"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -101,7 +103,7 @@ func TestBuildVersionReachesAboutAndRequests(t *testing.T) {
 				}
 			})
 			a.openSettings(3)
-			if tt := testerFor(a); !tt.HasText("拾流 · Shiliu") || !tt.HasText("版本 "+tc.want) {
+			if tt := testerFor(t, a); !tt.HasText("拾流 · Shiliu") || !tt.HasText("版本 "+tc.want) {
 				t.Fatalf("About page has no version %q: %q", tc.want, tt.Texts())
 			}
 
@@ -128,7 +130,7 @@ func TestAboutChecksForUpdatesOnlyOnClick(t *testing.T) {
 	checks := 0
 	a.deps.checkForUpdates = func() { checks++ }
 	a.openSettings(3)
-	tt := testerFor(a)
+	tt := testerFor(t, a)
 	tt.Frame()
 	if checks != 0 {
 		t.Fatal("rendering the About page started an update check")
@@ -143,21 +145,32 @@ func TestAboutChecksForUpdatesOnlyOnClick(t *testing.T) {
 }
 
 type testTitleBarWindow struct {
-	maximized      bool
-	minimized      int
-	maximizedCalls int
-	restored       int
-	closed         int
+	onMaximize, onUnmaximize func()
+	maximized                bool
+	minimized                int
+	maximizedCalls           int
+	restored                 int
+	closed                   int
 }
 
+func (w *testTitleBarWindow) OnMaximize(fn func()) func() {
+	w.onMaximize = fn
+	return func() { w.onMaximize = nil }
+}
+func (w *testTitleBarWindow) OnUnmaximize(fn func()) func() {
+	w.onUnmaximize = fn
+	return func() { w.onUnmaximize = nil }
+}
 func (w *testTitleBarWindow) Minimize() { w.minimized++ }
 func (w *testTitleBarWindow) Maximize() {
 	w.maximized = true
 	w.maximizedCalls++
+	w.onMaximize()
 }
 func (w *testTitleBarWindow) Unmaximize() {
 	w.maximized = false
 	w.restored++
+	w.onUnmaximize()
 }
 func (w *testTitleBarWindow) IsMaximized() bool { return w.maximized }
 func (w *testTitleBarWindow) Close()            { w.closed++ }
@@ -170,17 +183,16 @@ func TestTitleBarWindowActions(t *testing.T) {
 		}
 		t.Run(name, func(t *testing.T) {
 			window := &testTitleBarWindow{}
-			modal := false
-			tt := ui.NewTester(func(c *ui.Context) {
-				p := paletteFor(c.Theme().Dark)
+			modal := ui.NewSignal(false)
+			tt := ui.NewTester(func() {
+				c := ui.Current()
+				p := paletteFor(dark)
 				c.SetTheme(p.theme())
-				ui.Row(c).FillWidth().Height(titleBarHeight).DragWindow().Children(func() {
-					ui.Spacer(c)
-					windowButtons(c, p, window)
+				ui.Row().Style(s.Width(s.Fill), s.Height(titleBarHeight)).DragWindow().Children(func() {
+					ui.Spacer()
+					windowButtons(p, window)
 				})
-				if modal {
-					ui.Modal(c, &modal, func() { ui.Text(c, "设置") })
-				}
+				ui.Dialog(modal, func(ui.Element) { ui.Text("设置") })
 			}, 960, 640)
 			tt.SetDark(dark)
 			if err := tt.Click("最小化窗口"); err != nil {
@@ -199,19 +211,19 @@ func TestTitleBarWindowActions(t *testing.T) {
 			}
 			// A title-bar double click or system command changes native state too.
 			window.maximized = true
+			window.onMaximize()
 			tt.Frame()
 			if err := tt.Click("还原窗口"); err != nil {
 				t.Fatal(err)
 			}
-			modal = true
+			modal.Set(true)
 			tt.Frame()
-			// Click checks reachability in MyGo 0.10. Use actual coordinates
-			// to exercise the modal backdrop intercepting the caption click.
+			// Click the caption through the modal backdrop at its actual position.
 			closeBounds, ok := tt.Find("关闭窗口")
 			if !ok {
 				t.Fatal("close control missing")
 			}
-			tt.ClickAt(closeBounds.X+closeBounds.W/2, closeBounds.Y+closeBounds.H/2)
+			tt.ClickAt(ui.Point{X: closeBounds.X + closeBounds.W/2, Y: closeBounds.Y + closeBounds.H/2})
 			if window.closed != 0 {
 				t.Fatal("a modal let a click reach the window close button")
 			}
@@ -227,8 +239,8 @@ func TestTitleBarWindowActions(t *testing.T) {
 
 func TestTitleBarAtMinimumWindowSize(t *testing.T) {
 	a := newTestApp(t, &fakeEngine{})
-	tt := testerFor(a)
-	tt.SetSize(960, 640)
+	tt := testerFor(t, a)
+	tt.Resize(960, 640)
 	for _, label := range []string{"最小化窗口", "最大化窗口", "关闭窗口"} {
 		r, ok := tt.Find(label)
 		if !ok || r.X < 0 || r.Y < 0 || r.X+r.W > 960 || r.Y+r.H > titleBarHeight {

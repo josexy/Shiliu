@@ -6,7 +6,7 @@
 
 ## 本地运行
 
-需要 Go 1.27.3 或更高版本，依赖版本以 [go.mod](../go.mod) 为准。构建无需 Node.js 或 cgo。
+需要 Go 1.27.3 或更高版本，使用 MyGo `v1.0.0-beta.12`。依赖版本以 [go.mod](../go.mod) 为准。构建无需 Node.js 或 cgo。
 
 ```sh
 go mod download
@@ -30,7 +30,7 @@ go tool mygo build
 | macOS | `拾流.app`、`shiliu-<版本>-<架构>.dmg`（universal 无架构后缀） |
 | Linux | `shiliu`、安装归档、`.deb`、`.rpm`、`PKGBUILD` |
 
-MyGo 配置遵循 [官方规范](https://mygo.egoist.dev/docs/configuration)，并以 `go.mod` 锁定的版本为准。本项目保留 `mygo.json`，无需 TypeScript 配置或前端构建字段：
+MyGo 配置遵循 [官方规范](https://mygo.run/docs/configuration)，并以 `go.mod` 锁定的版本为准。本项目保留 `mygo.json`，无需 TypeScript 配置或前端构建字段：
 
 - `name` 为「拾流」，用于可执行文件、应用菜单和安装器；`slug` 固定为 `shiliu`，用于 ASCII 包名。
 - `identifier` 为 `io.github.josexy.shiliu`；发布后保持标识和 slug 稳定。旧标识 `com.example.downloader` 不会被识别为同一产品，升级前请退出旧版。
@@ -39,6 +39,8 @@ MyGo 配置遵循 [官方规范](https://mygo.egoist.dev/docs/configuration)，�
 - 应用内展示名称与 HTTP User-Agent 统一在 `internal/appinfo`；改名时同步维护 `mygo.json`。
 
 数据兼容：安装版优先使用「拾流」目录；该目录不存在而旧 `Downloader` 目录存在时，继续使用旧目录及原凭据服务，不搬移或覆盖文件。`mygo dev` 对应「拾流 Dev」/「Downloader Dev」，直接 `go run .` 对应「拾流 Local」/`go-downloader`，彼此隔离。系统权限和旧安装器注册信息不会迁移。
+
+打包时 macOS 最低版本为 13.0，Linux 要求 GTK 4.14 或更高版本。为旧版用户发布更新前应核对目标系统的运行库。保持现有应用标识和 Ed25519 公钥，MyGo 同时生成供旧客户端使用的签名和绑定应用、版本及目标平台的新签名。
 
 跨平台打包：
 
@@ -64,6 +66,12 @@ macOS 签名与 `.dmg` 制作需要 macOS。Windows 安装包需要 NSIS，MyGo 
 
 图标原稿为 `resources/design/icon-source.png`，由内置 ImageGen 生成，提示词见同目录的 `icon-prompt.txt`。运行 `python scripts/make-icon.py`（需要 Pillow）可重建 1024×1024 RGBA 的 `resources/icon.png`，保留透明边缘。UI、托盘和 MyGo 打包共享此文件；更新后重新构建应用。设计目录不随应用分发。
 
+## 原生界面更新
+
+MyGo 1.0 在窗口打开时构建一次视图。应用通过 [界面状态绑定](../internal/app/view_state.go) 发布编辑和下载快照，后台通知经窗口的 `Window.Update` 合并到 UI 线程。`Invalidate` 只请求重绘。输入、弹窗和选择分别持有状态，列表和卡片以任务 ID 为键，进度和速度变化时保留正在操作的控件。
+
+测试中通过 `testerFor` 安装与原生窗口对应的通知回调。直接改动假引擎的任务后调用其 `onChange`，直接改动表单模型后调用 `a.edited()`，再推进一帧。普通点击、输入和异步结果走应用自身的通知路径。回归用例覆盖进度刷新时的输入焦点、鼠标按下和松开之间的更新，以及选中任务重排。
+
 ## 持续集成与发布
 
 两个工作流分别负责测试和发布，GitHub 官方 Actions 统一使用 `@v7`，Go 版本读取 `go.mod`：
@@ -71,7 +79,7 @@ macOS 签名与 `.dmg` 制作需要 macOS。Windows 安装包需要 NSIS，MyGo 
 - [ci.yml](../.github/workflows/ci.yml)：在 `main` 推送、PR、合并队列或手动触发时，在 Linux 上运行 `CGO_ENABLED=0` 的 `go test ./...` 和 `go tool mygo vet .`。
 - [release.yml](../.github/workflows/release.yml)：推送 `v*` 标签后复用测试，校验版本与仓库并创建 Release 草稿，再分别在 Windows、Linux、macOS runner 执行 `go tool mygo build -upload`。Windows、Linux 各构建 amd64 和 arm64，macOS 构建 universal 包。MyGo 负责更新包签名、清单、增量包、安装脚本和校验和的上传；所有平台完成后保留为草稿，需在 GitHub 手动发布。构建上传串行执行，避免各平台覆盖共享的 `SHA256SUMS`。
 
-流程遵循 [MyGo 原生应用 CI 指南](https://mygo.egoist.dev/docs/github-actions)，无需 Bun 或前端构建步骤。`mygo.json` 的 `updates.github` 指向公开仓库 `josexy/Shiliu`，`updates.publicKey` 固定更新验签公钥。私钥由仓库 Secret `MYGO_UPDATER_PRIVATE_KEY` 注入构建步骤；上传使用工作流内置的 `GITHUB_TOKEN`，草稿和构建上传任务拥有 `contents: write` 权限。
+流程遵循 [MyGo 原生应用 CI 指南](https://mygo.run/docs/github-actions)，无需 Bun 或前端构建步骤。`mygo.json` 的 `updates.github` 指向公开仓库 `josexy/Shiliu`，`updates.publicKey` 固定更新验签公钥。私钥由仓库 Secret `MYGO_UPDATER_PRIVATE_KEY` 注入构建步骤；上传使用工作流内置的 `GITHUB_TOKEN`，草稿和构建上传任务拥有 `contents: write` 权限。
 
 发布时先修改 `mygo.json` 的 `version` 并提交，再推送相同版本的标签；例如当前版本为 `1.0.0`：
 
@@ -103,7 +111,7 @@ try {
 MYGO_UPDATER_PRIVATE_KEY="$(cat /path/to/mygo-update.key)" go tool mygo build
 ```
 
-应用使用 MyGo 的 `plugins/updater/native`，无需 WebView。默认启动约 10 秒后检查一次，持续运行时每天检查；用户可在「设置 → 关于」手动检查，在更新窗口选择安装、稍后提醒或跳过。重启沿用应用正常退出保存流程。开发运行及无写入权限的安装目录不启用自动更新，详情由更新窗口说明。
+应用使用 MyGo 的 `plugins/updater`，无需 WebView。默认启动约 10 秒后检查一次，持续运行时每天检查；用户可在「设置 → 关于」手动检查，在更新窗口选择安装、稍后提醒或跳过。重启沿用应用正常退出保存流程。开发运行及无写入权限的安装目录不启用自动更新，详情由更新窗口说明。
 
 Ed25519 更新签名用于验证更新包，与操作系统的代码签名不同；Windows 发布证书和 macOS Developer ID 签名/公证尚未配置。
 

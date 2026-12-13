@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"go-downloader/internal/appinfo"
@@ -42,81 +43,87 @@ func (a *app) applyTaskRateLimit() {
 	a.toast("任务限速已更新")
 }
 
-func (a *app) detailsModal(c *ui.Context, items []download.Item) {
-	if !a.detailsOpen {
-		return
-	}
-	var item download.Item
-	found := false
-	for _, it := range items {
-		if it.ID == a.detailsID {
-			item, found = it, true
-			break
-		}
-	}
+func (a *app) detailsModal() {
 	p := a.palette
-	width, height := c.Size()
-	services := c.Services()
-	c.Key("task-details-dialog")
-	ui.Modal(c, &a.detailsOpen, func() {
-		ui.Column(c).Width(min(620, width-100)).Gap(14).Children(func() {
-			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-				ui.Icon(c, icoInfo).FontSize(18).TextColor(p.Accent)
-				ui.Text(c, "任务详情").FontSize(20).Bold().Grow(1)
-				iconButton(c, p, "关闭任务详情", icoX, false, func() { a.detailsOpen = false })
+	size := ui.Current().Size()
+	a.dialog(&a.detailsOpen, nil, func() {
+		current := ui.NewMemo(func() download.Item {
+			a.transfers.Get()
+			a.edits.Get()
+			return a.item(a.detailsID)
+		})
+		found := func() bool { return current.Get().ID != "" }
+
+		ui.Column().Style(s.Width(func() float32 { return min(620, size.Get().Width-100) }), s.Gap(14)).Children(func() {
+			ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
+				ui.Icon(icoInfo).Style(s.FontSize(18), s.TextColor(p.Accent))
+				ui.Text("任务详情").Style(s.FontSize(20), s.FontWeight(s.Bold), s.Grow(1))
+				a.iconButton(p, "关闭任务详情", icoX, false, func() { a.detailsOpen = false })
 			})
-			if !found {
-				ui.Text(c, "此任务已从列表移除。").FontSize(14).TextColor(p.Muted)
-			} else {
-				c.Key("task-details-scroll-" + item.ID)
-				ui.Scroll(c).Height(min(450, max(180, height-230))).Gap(12).Children(func() {
-					ui.Text(c, item.FileName).FontSize(16).Bold().Selectable()
-					ui.Text(c, connectionStatus(item)).FontSize(12).TextColor(p.Muted)
-					if item.State == download.StateQueued {
-						a.queueControls(c, item)
-					}
-					progressBar(c, p, item)
-					ui.Field(c, "任务限速（KB/s，0 表示不另设上限）", func() {
-						ui.Row(c).Gap(8).Children(func() {
-							c.Key("details-task-rate-" + item.ID)
-							ui.TextInput(c, &a.detailsRate).Label("任务限速 KB/s").Grow(1).OnSubmit(a.applyTaskRateLimit)
-							ui.Button(c, "应用限速").OnClick(a.applyTaskRateLimit)
-						})
-					})
-					if a.detailsRateErr != "" {
-						ui.Text(c, a.detailsRateErr).FontSize(12).TextColor(p.Danger)
-					}
-					a.verificationControls(c, item)
-					a.taskConnectionControls(c, item)
-					a.speedHistorySection(c, item)
-					for _, field := range taskDetailFields(item, a.now) {
-						ui.Row(c).Gap(12).AlignItems(ui.Start).Children(func() {
-							ui.Text(c, field.label).Width(100).Shrink(0).FontSize(13).TextColor(p.Muted)
-							ui.Text(c, field.value).Grow(1).FontSize(13).Selectable()
-						})
-					}
-					if item.Error != "" {
-						ui.Column(c).Gap(6).Padding(12).Radius(8).Background(p.DangerTint).Children(func() {
-							ui.Text(c, "错误详情").FontSize(13).Bold().TextColor(p.Danger)
-							ui.Text(c, download.DiagnosticText(item.Error)).FontSize(13).TextColor(p.Danger).Selectable()
-						})
-					}
+			ui.Show(found, func() {
+				branch(field(a, &a.detailsID), func() {
+					a.detailBody(current)
 				})
-			}
-			ui.Divider(c).Background(p.Divider)
-			ui.Row(c).Gap(8).Justify(ui.End).Children(func() {
-				ui.Button(c, "更新下载链接…").Disabled(!found || !sourceEditable(item)).OnClick(func() { a.openSource(item.ID) })
-				ui.Button(c, "下载计划…").Disabled(!found).OnClick(func() { a.openSchedule(item) })
-				ui.Button(c, "复制诊断信息").Disabled(!found).OnClick(func() {
-					text := taskDiagnostic(item, a.now)
+			}, func() { ui.Text("此任务已从列表移除。").Style(s.FontSize(14), s.TextColor(p.Muted)) })
+			ui.Divider().Style(s.Background(p.Divider))
+			ui.Row().Style(s.Gap(8), s.Justify(s.End)).Children(func() {
+				ui.Button("更新下载链接…").Disabled(func() bool { return !found() || !sourceEditable(current.Get()) }).
+					OnClick(a.action(func() { a.openSource(a.detailsID) }))
+				ui.Button("下载计划…").Disabled(func() bool { return !found() }).OnClick(a.action(func() { a.openSchedule(current.Peek()) }))
+				ui.Button("复制诊断信息").Disabled(func() bool { return !found() }).OnClick(a.action(func() {
+					text := taskDiagnostic(current.Peek(), a.now)
 					a.suppressClipboardCopy(text)
-					services.WriteClipboard(text)
+					ui.Current().Clipboard().SetText(text)
 					a.toast("已复制诊断信息")
-				})
-				ui.PrimaryButton(c, "关闭").OnClick(func() { a.detailsOpen = false })
+				}))
+				ui.PrimaryButton("关闭").OnClick(a.action(func() { a.detailsOpen = false }))
 			})
 		})
-	}).Background(p.Card).Radius(14).Border(1, p.Border)
+	})
+}
+
+func (a *app) detailBody(current ui.Reader[download.Item]) {
+	p := a.palette
+	size := ui.Current().Size()
+	ui.ScrollView().Key("task-details-scroll-"+a.detailsID).
+		Style(s.Height(func() float32 { return min(450, max(180, size.Get().Height-230)) }), s.Gap(12)).
+		Children(func() {
+			ui.Text(func() string { return current.Get().FileName }).Style(s.FontSize(16), s.FontWeight(s.Bold)).Selectable()
+			ui.Text(func() string { return connectionStatus(current.Get()) }).Style(s.FontSize(12), s.TextColor(p.Muted))
+			ui.Show(func() bool { return current.Get().State == download.StateQueued }, func() {
+				a.queueControls(current)
+			})
+			progressBar(p, current)
+			ui.Field("任务限速（KB/s，0 表示不另设上限）", func() {
+				ui.Row().Style(s.Gap(8)).Children(func() {
+					ui.TextInput(bind(a, &a.detailsRate)).OnSubmit(a.action(a.applyTaskRateLimit)).
+						Key("details-task-rate-" + a.detailsID).Label("任务限速 KB/s").Style(s.Grow(1))
+					ui.Button("应用限速").OnClick(a.action(a.applyTaskRateLimit))
+				})
+			})
+			a.errorText(&a.detailsRateErr)
+			a.verificationControls(current)
+			a.taskConnectionControls(current)
+
+			a.speedHistorySection(current)
+			fields := func() []detailField {
+				a.transfers.Get()
+				return taskDetailFields(current.Get(), a.now)
+			}
+			ui.For(fields, func(f detailField) string { return f.label }, func(f detailField) {
+				ui.Row().Style(s.Gap(12), s.Align(s.Start)).Children(func() {
+					ui.Text(f.label).Style(s.Width(100), s.NoShrink(true), s.FontSize(13), s.TextColor(p.Muted))
+					ui.Text(f.value).Style(s.Grow(1), s.FontSize(13)).Selectable()
+				})
+			})
+			ui.Show(func() bool { return current.Get().Error != "" }, func() {
+				ui.Column().Style(s.Gap(6), s.Padding(12), s.Radius(8), s.Background(p.DangerTint)).Children(func() {
+					ui.Text("错误详情").Style(s.FontSize(13), s.FontWeight(s.Bold), s.TextColor(p.Danger))
+					ui.Text(func() string { return download.DiagnosticText(current.Get().Error) }).
+						Style(s.FontSize(13), s.TextColor(p.Danger)).Selectable()
+				})
+			})
+		})
 }
 
 type detailField struct{ label, value string }

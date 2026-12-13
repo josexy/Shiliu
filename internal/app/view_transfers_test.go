@@ -4,8 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"go-downloader/internal/download"
-	"go-downloader/internal/tasklist"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -13,6 +11,9 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"go-downloader/internal/download"
+	"go-downloader/internal/tasklist"
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/transfer"
@@ -121,7 +122,7 @@ func TestClipboardPromptFocusIgnoreAuthAndSelfCopy(t *testing.T) {
 	f := &fakeClipboard{}
 	f.attach(a)
 	a.setClipboardPrompts(true)
-	tt := testerFor(a)
+	tt := testerFor(t, a)
 	if err := tt.Click("下载链接输入"); err != nil {
 		t.Fatal(err)
 	}
@@ -163,6 +164,24 @@ func TestClipboardPromptFocusIgnoreAuthAndSelfCopy(t *testing.T) {
 	}
 }
 
+func TestClipboardEmptyChangeDismissesPrompt(t *testing.T) {
+	a := newTestApp(t, &fakeEngine{})
+	f := &fakeClipboard{}
+	f.attach(a)
+	a.setClipboardPrompts(true)
+	tt := testerFor(t, a)
+	f.change("https://example.com/link")
+	tt.Frame()
+	if !tt.HasText("剪贴板发现") {
+		t.Fatal("missing prompt")
+	}
+	f.change("")
+	tt.Frame()
+	if tt.HasText("剪贴板发现") {
+		t.Fatal("empty clipboard left a stale prompt")
+	}
+}
+
 func TestClipboardLatestHiddenCandidateAndStaleParsing(t *testing.T) {
 	a := newTestApp(t, &fakeEngine{})
 	f := &fakeClipboard{}
@@ -178,11 +197,12 @@ func TestClipboardLatestHiddenCandidateAndStaleParsing(t *testing.T) {
 	if len(a.clipboard.pending) != 1 || !strings.Contains(a.clipboard.pending[0], "latest") {
 		t.Fatal("old parse replaced latest")
 	}
-	tt := testerFor(a)
+	tt := testerFor(t, a)
 	if tt.HasText("剪贴板发现") {
 		t.Fatal("hidden window prompted")
 	}
 	a.tray.hidden = false
+	a.edited()
 	tt.Frame()
 	if !tt.HasText("剪贴板发现") {
 		t.Fatal("restore missed latest")
@@ -231,7 +251,7 @@ func TestFileDropPreviewOnceConfirmAndFocus(t *testing.T) {
 		a.setAutoStart(auto)
 		path := filepath.Join(t.TempDir(), "links.txt")
 		os.WriteFile(path, []byte("https://example.com/a.zip\nhttps://example.com/a.zip"), 0600)
-		tt := testerFor(a)
+		tt := testerFor(t, a)
 		if err := tt.Click("下载链接输入"); err != nil {
 			t.Fatal(err)
 		}
@@ -240,7 +260,7 @@ func TestFileDropPreviewOnceConfirmAndFocus(t *testing.T) {
 		if !ok {
 			t.Fatal("missing target")
 		}
-		if !tt.DropFiles(r.X+12, r.Y+12, path) {
+		if !tt.DropFiles(ui.Point{X: r.X + 12, Y: r.Y + 12}, path) {
 			t.Fatal("file drop rejected")
 		}
 		for range 4 {
@@ -306,7 +326,7 @@ func TestDropCancellationReplacementAndExitRejectLateResults(t *testing.T) {
 
 func TestDropHoverHint(t *testing.T) {
 	a := newTestApp(t, &fakeEngine{})
-	tt := ui.NewTester(func(c *ui.Context) { dropHint(c, a.palette, true) }, 700, 80)
+	tt := ui.NewTester(func() { dropHint(a.palette, true) }, 700, 80)
 	if !tt.HasText("确认后才会创建下载") {
 		t.Fatal(tt.Texts())
 	}
@@ -423,8 +443,8 @@ func TestImportPreviewFocusScrollAndCancel(t *testing.T) {
 	}
 	links.WriteString("https://example.com/file000.bin?token=private\nftp://secret@host\n")
 	importFixture(t, a, links.String())
-	tt := testerFor(a)
-	tt.SetSize(960, 640)
+	tt := testerFor(t, a)
+	tt.Resize(960, 640)
 	tt.SetScale(1.25)
 	if err := tt.Click("导入 TXT"); err != nil {
 		t.Fatal(err)
@@ -451,7 +471,7 @@ func TestImportPreviewFocusScrollAndCancel(t *testing.T) {
 	if !tt.HasText(first) {
 		t.Fatal("first preview row missing")
 	}
-	tt.Wheel(600, 320, 0, 700)
+	tt.Wheel(ui.Point{X: 600, Y: 320}, 0, 700, true, 0)
 	tt.Advance(500 * time.Millisecond)
 	if tt.HasText(first) {
 		t.Fatal("preview did not scroll")
@@ -481,7 +501,7 @@ func TestImportRejectsLateResultsAndDuplicateConfirm(t *testing.T) {
 		t.Fatal("late reader changed a newer modal")
 	}
 	a.taskList.preview, _ = tasklist.Parse(context.Background(), []byte("example.com/a\nexample.com/b"), nil)
-	tt := testerFor(a)
+	tt := testerFor(t, a)
 	if err := tt.Click("确认导入"); err != nil {
 		t.Fatal(err)
 	}
@@ -509,7 +529,7 @@ func TestExportSelectionCancelAndSanitization(t *testing.T) {
 	a.selection.Add(items[0].ID)
 	a.deps.saveTaskList = func(*mygo.Window) (string, error) { return "", nil }
 	a.openExport()
-	tt := testerFor(a)
+	tt := testerFor(t, a)
 	if !tt.HasText("清单不是备份") {
 		t.Fatal("sharing limitation missing")
 	}

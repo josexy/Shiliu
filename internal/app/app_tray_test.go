@@ -4,13 +4,14 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"go-downloader/internal/download"
-	"go-downloader/internal/proxy"
 	"os"
 	"reflect"
 	"strings"
 	"testing"
 	"time"
+
+	"go-downloader/internal/download"
+	"go-downloader/internal/proxy"
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
@@ -314,10 +315,10 @@ func TestCloseToTraySettingPersistsAndRetainsFocus(t *testing.T) {
 	a.deps.newTray = func() (trayHandle, error) { return &fakeTray{}, nil }
 	a.initTray()
 	a.openSettings(0)
-	tt := testerFor(a)
-	tt.SetSize(960, 640)
+	tt := testerFor(t, a)
+	tt.Resize(960, 640)
 	tt.SetScale(1.25)
-	tt.Wheel(600, 400, 0, 600)
+	tt.Wheel(ui.Point{X: 600, Y: 400}, 0, 600, true, 0)
 	tt.Advance(500 * time.Millisecond)
 	if err := tt.Click("关闭到托盘开关"); err != nil {
 		t.Fatal(err)
@@ -336,6 +337,7 @@ func TestCloseToTraySettingPersistsAndRetainsFocus(t *testing.T) {
 	tt.Key(0, ui.KeyEscape)
 	tt.Frame()
 	a.openSettings(0)
+	a.edited()
 	tt.Frame()
 	if !a.s.CloseToTray {
 		t.Fatal("reopening settings lost the value")

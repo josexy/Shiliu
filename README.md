@@ -25,8 +25,10 @@
 | 平台 | 要求 | 架构 | 托盘后台下载 |
 | --- | --- | --- | --- |
 | Windows | Windows 10/11 | x64、ARM64 | 支持 |
-| macOS | macOS 12 或更高版本 | Intel、Apple Silicon（universal） | 支持菜单栏图标 |
-| Linux | GTK 3 | x64、ARM64 | 需要 libayatana-appindicator3 和支持 AppIndicator 的桌面托盘 |
+| macOS | macOS 13 或更高版本 | Intel、Apple Silicon（universal） | 支持菜单栏图标 |
+| Linux | GTK 4.14 或更高版本 | x64、ARM64 | 需要支持 StatusNotifierItem 的桌面托盘 |
+
+从旧版升级前，请确认系统满足表中的最低版本要求。原生界面和自动更新窗口均无需 WebView。
 
 ## 开始使用
 
